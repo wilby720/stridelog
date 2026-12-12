@@ -1,0 +1,974 @@
+import { and, desc, eq, gte, ilike, lte, or, sql } from "drizzle-orm";
+import { db, ensureLocalSchema } from "@/db";
+import {
+  bodyWeights,
+  courses,
+  equipment,
+  raceResults,
+  workoutExercises,
+  workoutIntervals,
+  workouts,
+} from "@/db/schema";
+import { requireOwner } from "@/lib/require-owner";
+import { formatPace, MILE_METERS, YARD_METERS } from "@/lib/units";
+
+export interface DashboardSummary {
+  selectedYear: number;
+  availableYears: number[];
+  yearStats: {
+    totalWorkouts: number;
+    runMiles: number;
+    runCount: number;
+    runAvgPace: string;
+    bikeMiles: number;
+    bikeCount: number;
+    swimYards: number;
+    swimCount: number;
+    weightsCount: number;
+    walkMiles: number;
+    totalDurationSec: number;
+  };
+  allTimeStats: {
+    totalWorkouts: number;
+    runMiles: number;
+    runAvgPace: string;
+    bikeMiles: number;
+    firstDate: string | null;
+    lastDate: string | null;
+  };
+  monthlyMiles: Array<{
+    month: number;
+    label: string;
+    runMiles: number;
+    avgPace: string;
+    prevRunMiles: number;
+    prevAvgPace: string;
+    bikeMiles: number;
+    workouts: number;
+  }>;
+  yearlyHistory: Array<{
+    year: number;
+    runMiles: number;
+    avgPace: string;
+    bikeMiles: number;
+    workouts: number;
+  }>;
+  activityBreakdown: Array<{
+    activityType: string;
+    count: number;
+    hours: number;
+  }>;
+  weightTrend: Array<{
+    date: string;
+    weightLbs: number;
+  }>;
+  activeGear: Array<{
+    id: string;
+    name: string;
+    activityType: string;
+    miles: number;
+    avgPace: string | null;
+    workoutCount: number;
+    purchaseDate: string | null;
+  }>;
+  recentWorkouts: Array<{
+    id: string;
+    workoutDate: string;
+    activityType: string;
+    subtype: string | null;
+    distanceM: number | null;
+    displayDistance: string | null;
+    displayUnit: string | null;
+    durationSec: number | null;
+    avgHr: number | null;
+    courseName: string | null;
+    equipmentName: string | null;
+    notes: string | null;
+  }>;
+  personalRecords: Array<{
+    label: string;
+    workoutId: string;
+    workoutDate: string;
+    distanceM: number;
+    durationSec: number;
+    courseName: string | null;
+  }>;
+  rollingRunTotals: Array<{
+    label: string;
+    days: number;
+    runCount: number;
+    miles: number;
+    durationSec: number;
+    avgPace: string;
+  }>;
+  weeklyRunStats: Array<{
+    weekStart: string;
+    weekEnd: string;
+    label: string;
+    runCount: number;
+    miles: number;
+    durationSec: number;
+    avgPace: string;
+    isCurrentWeek: boolean;
+  }>;
+}
+
+const MONTH_LABELS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+export async function getAvailableYears(): Promise<number[]> {
+  await requireOwner();
+  await ensureLocalSchema();
+  const res = await db.execute<{ yr: number }>(sql`
+    SELECT DISTINCT EXTRACT(YEAR FROM workout_date)::int AS yr
+    FROM workouts
+    ORDER BY yr DESC
+  `);
+  const years = res.rows.map((r) => Number(r.yr)).filter((n) => Number.isFinite(n));
+  const curYear = new Date().getFullYear();
+  if (!years.includes(curYear)) years.unshift(curYear);
+  return years;
+}
+
+export async function getDashboardData(requestedYear?: number): Promise<DashboardSummary> {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const availableYears = await getAvailableYears();
+  const selectedYear =
+    requestedYear && availableYears.includes(requestedYear)
+      ? requestedYear
+      : availableYears[0] ?? new Date().getFullYear();
+  const prevYear = selectedYear - 1;
+
+  // All-time stats
+  const allTimeRes = await db.execute<{
+    total_workouts: number;
+    run_m: number;
+    paced_run_m: number;
+    paced_run_sec: number;
+    bike_m: number;
+    first_date: string | null;
+    last_date: string | null;
+  }>(sql`
+    SELECT
+      COUNT(*)::int AS total_workouts,
+      COALESCE(SUM(CASE WHEN activity_type = 'Run' THEN distance_m ELSE 0 END), 0) AS run_m,
+      COALESCE(SUM(CASE WHEN activity_type = 'Run' AND distance_m > 0 AND duration_sec > 0 THEN distance_m ELSE 0 END), 0) AS paced_run_m,
+      COALESCE(SUM(CASE WHEN activity_type = 'Run' AND distance_m > 0 AND duration_sec > 0 THEN duration_sec ELSE 0 END), 0) AS paced_run_sec,
+      COALESCE(SUM(CASE WHEN activity_type = 'Bike' THEN distance_m ELSE 0 END), 0) AS bike_m,
+      MIN(workout_date)::text AS first_date,
+      MAX(workout_date)::text AS last_date
+    FROM workouts
+    WHERE activity_type <> 'Health'
+  `);
+  const at = allTimeRes.rows[0];
+
+  // Selected year summary
+  const yearRes = await db.execute<{
+    activity_type: string;
+    cnt: number;
+    dist_m: number;
+    dur_s: number;
+    paced_dist_m: number;
+    paced_dur_s: number;
+  }>(sql`
+    SELECT
+      activity_type,
+      COUNT(*)::int AS cnt,
+      COALESCE(SUM(distance_m), 0) AS dist_m,
+      COALESCE(SUM(duration_sec), 0) AS dur_s,
+      COALESCE(SUM(CASE WHEN distance_m > 0 AND duration_sec > 0 THEN distance_m ELSE 0 END), 0) AS paced_dist_m,
+      COALESCE(SUM(CASE WHEN distance_m > 0 AND duration_sec > 0 THEN duration_sec ELSE 0 END), 0) AS paced_dur_s
+    FROM workouts
+    WHERE EXTRACT(YEAR FROM workout_date)::int = ${selectedYear}
+      AND activity_type <> 'Health'
+    GROUP BY activity_type
+  `);
+
+  const yearStats = {
+    totalWorkouts: 0,
+    runMiles: 0,
+    runCount: 0,
+    runAvgPace: "—",
+    bikeMiles: 0,
+    bikeCount: 0,
+    swimYards: 0,
+    swimCount: 0,
+    weightsCount: 0,
+    walkMiles: 0,
+    totalDurationSec: 0,
+  };
+  const activityBreakdown: DashboardSummary["activityBreakdown"] = [];
+
+  for (const row of yearRes.rows) {
+    const cnt = Number(row.cnt);
+    const distM = Number(row.dist_m);
+    const durS = Number(row.dur_s);
+    yearStats.totalWorkouts += cnt;
+    yearStats.totalDurationSec += durS;
+    activityBreakdown.push({
+      activityType: row.activity_type,
+      count: cnt,
+      hours: Math.round((durS / 3600) * 10) / 10,
+    });
+    if (row.activity_type === "Run") {
+      yearStats.runMiles = distM / MILE_METERS;
+      yearStats.runCount = cnt;
+      yearStats.runAvgPace = formatPace(
+        "Run",
+        Number(row.paced_dist_m),
+        Number(row.paced_dur_s)
+      );
+    } else if (row.activity_type === "Bike") {
+      yearStats.bikeMiles = distM / MILE_METERS;
+      yearStats.bikeCount = cnt;
+    } else if (row.activity_type === "Swim") {
+      yearStats.swimYards = distM / YARD_METERS;
+      yearStats.swimCount = cnt;
+    } else if (row.activity_type === "Weights") {
+      yearStats.weightsCount = cnt;
+    } else if (row.activity_type === "Walk") {
+      yearStats.walkMiles = distM / MILE_METERS;
+    }
+  }
+  activityBreakdown.sort((a, b) => b.count - a.count);
+
+  // Monthly comparison (selectedYear vs prevYear)
+  const monthlyRes = await db.execute<{
+    yr: number;
+    mo: number;
+    run_m: number;
+    paced_run_m: number;
+    paced_run_sec: number;
+    bike_m: number;
+    cnt: number;
+  }>(sql`
+    SELECT
+      EXTRACT(YEAR FROM workout_date)::int AS yr,
+      EXTRACT(MONTH FROM workout_date)::int AS mo,
+      COALESCE(SUM(CASE WHEN activity_type = 'Run' THEN distance_m ELSE 0 END), 0) AS run_m,
+      COALESCE(SUM(CASE WHEN activity_type = 'Run' AND distance_m > 0 AND duration_sec > 0 THEN distance_m ELSE 0 END), 0) AS paced_run_m,
+      COALESCE(SUM(CASE WHEN activity_type = 'Run' AND distance_m > 0 AND duration_sec > 0 THEN duration_sec ELSE 0 END), 0) AS paced_run_sec,
+      COALESCE(SUM(CASE WHEN activity_type = 'Bike' THEN distance_m ELSE 0 END), 0) AS bike_m,
+      COUNT(*)::int AS cnt
+    FROM workouts
+    WHERE EXTRACT(YEAR FROM workout_date)::int IN (${selectedYear}, ${prevYear})
+      AND activity_type <> 'Health'
+    GROUP BY yr, mo
+  `);
+
+  const monthlyMiles = MONTH_LABELS.map((label, idx) => ({
+    month: idx + 1,
+    label,
+    runMiles: 0,
+    avgPace: "—",
+    prevRunMiles: 0,
+    prevAvgPace: "—",
+    bikeMiles: 0,
+    workouts: 0,
+  }));
+
+  for (const row of monthlyRes.rows) {
+    const mIdx = Number(row.mo) - 1;
+    if (mIdx < 0 || mIdx > 11) continue;
+    const paceStr = formatPace(
+      "Run",
+      Number(row.paced_run_m),
+      Number(row.paced_run_sec)
+    );
+    if (Number(row.yr) === selectedYear) {
+      monthlyMiles[mIdx].runMiles = Math.round((Number(row.run_m) / MILE_METERS) * 10) / 10;
+      monthlyMiles[mIdx].avgPace = paceStr;
+      monthlyMiles[mIdx].bikeMiles = Math.round((Number(row.bike_m) / MILE_METERS) * 10) / 10;
+      monthlyMiles[mIdx].workouts = Number(row.cnt);
+    } else if (Number(row.yr) === prevYear) {
+      monthlyMiles[mIdx].prevRunMiles = Math.round((Number(row.run_m) / MILE_METERS) * 10) / 10;
+      monthlyMiles[mIdx].prevAvgPace = paceStr;
+    }
+  }
+
+  // Yearly mileage history (all years)
+  const yearlyRes = await db.execute<{
+    yr: number;
+    run_m: number;
+    paced_run_m: number;
+    paced_run_sec: number;
+    bike_m: number;
+    cnt: number;
+  }>(sql`
+    SELECT
+      EXTRACT(YEAR FROM workout_date)::int AS yr,
+      COALESCE(SUM(CASE WHEN activity_type = 'Run' THEN distance_m ELSE 0 END), 0) AS run_m,
+      COALESCE(SUM(CASE WHEN activity_type = 'Run' AND distance_m > 0 AND duration_sec > 0 THEN distance_m ELSE 0 END), 0) AS paced_run_m,
+      COALESCE(SUM(CASE WHEN activity_type = 'Run' AND distance_m > 0 AND duration_sec > 0 THEN duration_sec ELSE 0 END), 0) AS paced_run_sec,
+      COALESCE(SUM(CASE WHEN activity_type = 'Bike' THEN distance_m ELSE 0 END), 0) AS bike_m,
+      COUNT(*)::int AS cnt
+    FROM workouts
+    WHERE activity_type <> 'Health'
+    GROUP BY yr
+    ORDER BY yr ASC
+  `);
+  const yearlyHistory = yearlyRes.rows.map((r) => ({
+    year: Number(r.yr),
+    runMiles: Math.round(Number(r.run_m) / MILE_METERS),
+    avgPace: formatPace("Run", Number(r.paced_run_m), Number(r.paced_run_sec)),
+    bikeMiles: Math.round(Number(r.bike_m) / MILE_METERS),
+    workouts: Number(r.cnt),
+  }));
+
+  // Active gear
+  const activeGearRes = await db.execute<{
+    id: string;
+    name: string;
+    activity_type: string;
+    purchase_date: string | null;
+    total_m: number;
+    paced_m: number;
+    paced_sec: number;
+    workout_cnt: number;
+  }>(sql`
+    SELECT
+      e.id,
+      e.name,
+      e.activity_type,
+      e.purchase_date::text AS purchase_date,
+      e.initial_distance_m + COALESCE(SUM(w.distance_m), 0) AS total_m,
+      COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.distance_m ELSE 0 END), 0) AS paced_m,
+      COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END), 0) AS paced_sec,
+      COUNT(w.id)::int AS workout_cnt
+    FROM equipment e
+    LEFT JOIN workouts w ON w.equipment_id = e.id
+    WHERE e.retired = FALSE
+    GROUP BY e.id
+    ORDER BY e.activity_type ASC, total_m DESC
+  `);
+  const activeGear = activeGearRes.rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    activityType: r.activity_type,
+    miles: Math.round((Number(r.total_m) / MILE_METERS) * 10) / 10,
+    avgPace:
+      r.activity_type === "Run"
+        ? formatPace("Run", Number(r.paced_m), Number(r.paced_sec))
+        : null,
+    workoutCount: Number(r.workout_cnt),
+    purchaseDate: r.purchase_date,
+  }));
+
+  // Weight trend (trailing 365 days)
+  const weightRes = await db.execute<{
+    measured_date: string;
+    weight_lbs: string;
+  }>(sql`
+    SELECT measured_date::text AS measured_date, AVG(weight_lbs)::numeric(6,1)::text AS weight_lbs
+    FROM body_weights
+    WHERE measured_date >= (CURRENT_DATE - INTERVAL '365 days')::date
+    GROUP BY measured_date
+    ORDER BY measured_date ASC
+  `);
+  const weightTrend = weightRes.rows.map((r) => ({
+    date: r.measured_date,
+    weightLbs: Number(r.weight_lbs),
+  }));
+
+  // Recent workouts
+  const recentRows = await db
+    .select({
+      id: workouts.id,
+      workoutDate: workouts.workoutDate,
+      activityType: workouts.activityType,
+      subtype: workouts.subtype,
+      distanceM: workouts.distanceM,
+      displayDistance: workouts.displayDistance,
+      displayUnit: workouts.displayUnit,
+      durationSec: workouts.durationSec,
+      avgHr: workouts.avgHr,
+      courseName: courses.name,
+      equipmentName: equipment.name,
+      notes: workouts.notes,
+    })
+    .from(workouts)
+    .leftJoin(courses, eq(workouts.courseId, courses.id))
+    .leftJoin(equipment, eq(workouts.equipmentId, equipment.id))
+    .orderBy(desc(workouts.workoutDate), desc(workouts.startedAt), desc(workouts.createdAt))
+    .limit(10);
+
+  // Running PRs across standard race distances (with small GPS/course tolerance)
+  const prBuckets: Array<{ label: string; minM: number; maxM: number }> = [
+    { label: "5K", minM: 4950, maxM: 5150 },
+    { label: "10K", minM: 9900, maxM: 10250 },
+    { label: "10 Mile", minM: 15950, maxM: 16250 },
+    { label: "Half Marathon", minM: 21000, maxM: 21350 },
+    { label: "Marathon", minM: 42050, maxM: 42650 },
+  ];
+
+  const personalRecords: DashboardSummary["personalRecords"] = [];
+  for (const bucket of prBuckets) {
+    const prRes = await db.execute<{
+      id: string;
+      workout_date: string;
+      distance_m: number;
+      duration_sec: number;
+      course_name: string | null;
+    }>(sql`
+      SELECT
+        w.id,
+        w.workout_date::text AS workout_date,
+        w.distance_m,
+        w.duration_sec,
+        c.name AS course_name
+      FROM workouts w
+      LEFT JOIN courses c ON c.id = w.course_id
+      WHERE w.activity_type = 'Run'
+        AND w.exclude_from_pr = FALSE
+        AND w.distance_m BETWEEN ${bucket.minM} AND ${bucket.maxM}
+        AND w.duration_sec IS NOT NULL
+        AND w.duration_sec > 0
+      ORDER BY w.duration_sec ASC
+      LIMIT 1
+    `);
+    const best = prRes.rows[0];
+    if (best) {
+      personalRecords.push({
+        label: bucket.label,
+        workoutId: best.id,
+        workoutDate: best.workout_date,
+        distanceM: Number(best.distance_m),
+        durationSec: Number(best.duration_sec),
+        courseName: best.course_name,
+      });
+    }
+  }
+
+  // Rolling Run Totals (Last 7 days & Last 30 days, inclusive of today)
+  const rollingWindows: Array<{ label: string; days: number }> = [
+    { label: "Last 7 days", days: 7 },
+    { label: "Last 30 days", days: 30 },
+  ];
+  const rollingRunTotals: DashboardSummary["rollingRunTotals"] = [];
+  for (const win of rollingWindows) {
+    const offsetDays = win.days - 1;
+    const rollRes = await db.execute<{
+      cnt: number;
+      dist_m: number;
+      dur_s: number;
+      paced_m: number;
+      paced_s: number;
+    }>(sql`
+      SELECT
+        COUNT(*)::int AS cnt,
+        COALESCE(SUM(distance_m), 0) AS dist_m,
+        COALESCE(SUM(duration_sec), 0) AS dur_s,
+        COALESCE(SUM(CASE WHEN distance_m > 0 AND duration_sec > 0 THEN distance_m ELSE 0 END), 0) AS paced_m,
+        COALESCE(SUM(CASE WHEN distance_m > 0 AND duration_sec > 0 THEN duration_sec ELSE 0 END), 0) AS paced_s
+      FROM workouts
+      WHERE activity_type = 'Run'
+        AND workout_date >= (CURRENT_DATE - ${offsetDays} * INTERVAL '1 day')::date
+        AND workout_date <= CURRENT_DATE
+    `);
+    const row = rollRes.rows[0];
+    rollingRunTotals.push({
+      label: win.label,
+      days: win.days,
+      runCount: Number(row?.cnt ?? 0),
+      miles: Number(row?.dist_m ?? 0) / MILE_METERS,
+      durationSec: Number(row?.dur_s ?? 0),
+      avgPace: formatPace("Run", Number(row?.paced_m ?? 0), Number(row?.paced_s ?? 0)),
+    });
+  }
+
+  // Weekly Run Stats (Last 6 ISO Monday–Sunday weeks)
+  const weeklyRunRes = await db.execute<{
+    wk_start: string;
+    wk_end: string;
+    cnt: number;
+    dist_m: number;
+    dur_s: number;
+    paced_m: number;
+    paced_s: number;
+  }>(sql`
+    WITH wk_series AS (
+      SELECT generate_series(
+        date_trunc('week', CURRENT_DATE)::date - INTERVAL '5 weeks',
+        date_trunc('week', CURRENT_DATE)::date,
+        INTERVAL '1 week'
+      )::date AS wk_start
+    )
+    SELECT
+      ws.wk_start::text AS wk_start,
+      (ws.wk_start + 6)::text AS wk_end,
+      COUNT(w.id)::int AS cnt,
+      COALESCE(SUM(w.distance_m), 0) AS dist_m,
+      COALESCE(SUM(w.duration_sec), 0) AS dur_s,
+      COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.distance_m ELSE 0 END), 0) AS paced_m,
+      COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END), 0) AS paced_s
+    FROM wk_series ws
+    LEFT JOIN workouts w
+      ON w.activity_type = 'Run'
+     AND w.workout_date >= ws.wk_start
+     AND w.workout_date <= ws.wk_start + 6
+    GROUP BY ws.wk_start
+    ORDER BY ws.wk_start DESC
+  `);
+
+  function formatShortDate(iso: string): string {
+    const [y, m, d] = iso.split("-");
+    return `${Number(m)}/${Number(d)}/${y}`;
+  }
+
+  const weeklyRunStats: DashboardSummary["weeklyRunStats"] = weeklyRunRes.rows.map(
+    (row, idx) => ({
+      weekStart: row.wk_start,
+      weekEnd: row.wk_end,
+      label: `${formatShortDate(row.wk_start)} – ${formatShortDate(row.wk_end)}`,
+      runCount: Number(row.cnt),
+      miles: Number(row.dist_m) / MILE_METERS,
+      durationSec: Number(row.dur_s),
+      avgPace: formatPace("Run", Number(row.paced_m), Number(row.paced_s)),
+      isCurrentWeek: idx === 0,
+    })
+  );
+
+  return {
+    selectedYear,
+    availableYears,
+    yearStats,
+    allTimeStats: {
+      totalWorkouts: Number(at?.total_workouts ?? 0),
+      runMiles: Number(at?.run_m ?? 0) / MILE_METERS,
+      runAvgPace: formatPace(
+        "Run",
+        Number(at?.paced_run_m ?? 0),
+        Number(at?.paced_run_sec ?? 0)
+      ),
+      bikeMiles: Number(at?.bike_m ?? 0) / MILE_METERS,
+      firstDate: at?.first_date ?? null,
+      lastDate: at?.last_date ?? null,
+    },
+    monthlyMiles,
+    yearlyHistory,
+    activityBreakdown,
+    weightTrend,
+    activeGear,
+    recentWorkouts: recentRows,
+    personalRecords,
+    rollingRunTotals,
+    weeklyRunStats,
+  };
+}
+
+export async function getCalendarMonth(year: number, month: number) {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  // Month is 1-12; fetch full padded grid from Sunday of first week to Saturday of last week
+  const firstOfMonth = new Date(Date.UTC(year, month - 1, 1));
+  const lastOfMonth = new Date(Date.UTC(year, month, 0));
+
+  const startDow = firstOfMonth.getUTCDay(); // 0=Sun
+  const endDow = lastOfMonth.getUTCDay();
+
+  const gridStart = new Date(firstOfMonth);
+  gridStart.setUTCDate(firstOfMonth.getUTCDate() - startDow);
+
+  const gridEnd = new Date(lastOfMonth);
+  gridEnd.setUTCDate(lastOfMonth.getUTCDate() + (6 - endDow));
+
+  const startStr = gridStart.toISOString().slice(0, 10);
+  const endStr = gridEnd.toISOString().slice(0, 10);
+
+  const rows = await db
+    .select({
+      id: workouts.id,
+      workoutDate: workouts.workoutDate,
+      activityType: workouts.activityType,
+      subtype: workouts.subtype,
+      distanceM: workouts.distanceM,
+      displayDistance: workouts.displayDistance,
+      displayUnit: workouts.displayUnit,
+      durationSec: workouts.durationSec,
+      avgHr: workouts.avgHr,
+      courseName: courses.name,
+      equipmentName: equipment.name,
+      notes: workouts.notes,
+    })
+    .from(workouts)
+    .leftJoin(courses, eq(workouts.courseId, courses.id))
+    .leftJoin(equipment, eq(workouts.equipmentId, equipment.id))
+    .where(and(gte(workouts.workoutDate, startStr), lte(workouts.workoutDate, endStr)))
+    .orderBy(workouts.workoutDate, workouts.startedAt);
+
+  return {
+    year,
+    month,
+    gridStart: startStr,
+    gridEnd: endStr,
+    workouts: rows,
+  };
+}
+
+export async function getWorkoutsList(filters: {
+  activity?: string;
+  year?: number;
+  search?: string;
+  equipmentId?: string;
+  courseId?: string;
+  page?: number;
+  pageSize?: number;
+}) {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const page = Math.max(1, filters.page ?? 1);
+  const pageSize = Math.min(100, Math.max(10, filters.pageSize ?? 30));
+  const offset = (page - 1) * pageSize;
+
+  const conditions = [];
+  if (filters.activity && filters.activity !== "All") {
+    conditions.push(eq(workouts.activityType, filters.activity));
+  }
+  if (filters.year) {
+    conditions.push(
+      and(
+        gte(workouts.workoutDate, `${filters.year}-01-01`),
+        lte(workouts.workoutDate, `${filters.year}-12-31`)
+      )
+    );
+  }
+  if (filters.equipmentId) {
+    conditions.push(eq(workouts.equipmentId, filters.equipmentId));
+  }
+  if (filters.courseId) {
+    conditions.push(eq(workouts.courseId, filters.courseId));
+  }
+  if (filters.search?.trim()) {
+    const pattern = `%${filters.search.trim()}%`;
+    conditions.push(
+      or(
+        ilike(workouts.notes, pattern),
+        ilike(workouts.subtype, pattern),
+        ilike(courses.name, pattern),
+        ilike(equipment.name, pattern),
+        ilike(workouts.intervalGroupName, pattern)
+      )
+    );
+  }
+
+  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+  const [countRow] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(workouts)
+    .leftJoin(courses, eq(workouts.courseId, courses.id))
+    .leftJoin(equipment, eq(workouts.equipmentId, equipment.id))
+    .where(whereClause);
+
+  const items = await db
+    .select({
+      id: workouts.id,
+      workoutDate: workouts.workoutDate,
+      activityType: workouts.activityType,
+      subtype: workouts.subtype,
+      distanceM: workouts.distanceM,
+      displayDistance: workouts.displayDistance,
+      displayUnit: workouts.displayUnit,
+      durationSec: workouts.durationSec,
+      avgHr: workouts.avgHr,
+      maxHr: workouts.maxHr,
+      courseId: workouts.courseId,
+      courseName: courses.name,
+      equipmentId: workouts.equipmentId,
+      equipmentName: equipment.name,
+      notes: workouts.notes,
+      intervalGroupName: workouts.intervalGroupName,
+      weightLbs: bodyWeights.weightLbs,
+    })
+    .from(workouts)
+    .leftJoin(courses, eq(workouts.courseId, courses.id))
+    .leftJoin(equipment, eq(workouts.equipmentId, equipment.id))
+    .leftJoin(bodyWeights, eq(bodyWeights.workoutId, workouts.id))
+    .where(whereClause)
+    .orderBy(desc(workouts.workoutDate), desc(workouts.startedAt), desc(workouts.createdAt))
+    .limit(pageSize)
+    .offset(offset);
+
+  return {
+    items,
+    total: Number(countRow?.count ?? 0),
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(Number(countRow?.count ?? 0) / pageSize)),
+  };
+}
+
+export async function getWorkoutDetail(id: string) {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const [row] = await db
+    .select({
+      workout: workouts,
+      course: courses,
+      equipment: equipment,
+      race: raceResults,
+      weight: bodyWeights,
+    })
+    .from(workouts)
+    .leftJoin(courses, eq(workouts.courseId, courses.id))
+    .leftJoin(equipment, eq(workouts.equipmentId, equipment.id))
+    .leftJoin(raceResults, eq(raceResults.workoutId, workouts.id))
+    .leftJoin(bodyWeights, eq(bodyWeights.workoutId, workouts.id))
+    .where(eq(workouts.id, id))
+    .limit(1);
+
+  if (!row) return null;
+
+  const intervals = await db
+    .select()
+    .from(workoutIntervals)
+    .where(eq(workoutIntervals.workoutId, id))
+    .orderBy(workoutIntervals.seqOrder);
+
+  const exercises = await db
+    .select()
+    .from(workoutExercises)
+    .where(eq(workoutExercises.workoutId, id))
+    .orderBy(workoutExercises.seqOrder);
+
+  return {
+    ...row,
+    intervals,
+    exercises,
+  };
+}
+
+export async function getEquipmentList() {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const res = await db.execute<{
+    id: string;
+    activity_type: string;
+    name: string;
+    make: string | null;
+    model: string | null;
+    serial: string | null;
+    purchase_date: string | null;
+    price_usd: string | null;
+    size: string | null;
+    initial_distance_m: number;
+    retired: boolean;
+    notes: string | null;
+    logged_m: number;
+    workout_count: number;
+    last_used: string | null;
+  }>(sql`
+    SELECT
+      e.id,
+      e.activity_type,
+      e.name,
+      e.make,
+      e.model,
+      e.serial,
+      e.purchase_date::text AS purchase_date,
+      e.price_usd::text AS price_usd,
+      e.size,
+      e.initial_distance_m,
+      e.retired,
+      e.notes,
+      COALESCE(SUM(w.distance_m), 0) AS logged_m,
+      COUNT(w.id)::int AS workout_count,
+      MAX(w.workout_date)::text AS last_used
+    FROM equipment e
+    LEFT JOIN workouts w ON w.equipment_id = e.id
+    GROUP BY e.id
+    ORDER BY e.retired ASC, last_used DESC NULLS LAST, e.purchase_date DESC NULLS LAST
+  `);
+
+  return res.rows.map((r) => {
+    const totalM = Number(r.initial_distance_m) + Number(r.logged_m);
+    const totalMiles = totalM / MILE_METERS;
+    const price = r.price_usd ? Number(r.price_usd) : null;
+    return {
+      id: r.id,
+      activityType: r.activity_type,
+      name: r.name,
+      make: r.make,
+      model: r.model,
+      serial: r.serial,
+      purchaseDate: r.purchase_date,
+      priceUsd: price,
+      size: r.size,
+      initialMiles: Number(r.initial_distance_m) / MILE_METERS,
+      totalMiles,
+      costPerMile: price && totalMiles > 0 ? price / totalMiles : null,
+      retired: Boolean(r.retired),
+      notes: r.notes,
+      workoutCount: Number(r.workout_count),
+      lastUsed: r.last_used,
+    };
+  });
+}
+
+export async function getCoursesList(search?: string) {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const pattern = search?.trim() ? `%${search.trim()}%` : null;
+  const res = await db.execute<{
+    id: string;
+    name: string;
+    surface: string | null;
+    default_distance_m: number | null;
+    has_gps: boolean;
+    workout_count: number;
+    last_used: string | null;
+    avg_dist_m: number | null;
+    best_duration_sec: number | null;
+  }>(sql`
+    SELECT
+      c.id,
+      c.name,
+      c.surface,
+      c.default_distance_m,
+      (c.route_geojson IS NOT NULL) AS has_gps,
+      COUNT(w.id)::int AS workout_count,
+      MAX(w.workout_date)::text AS last_used,
+      AVG(w.distance_m) AS avg_dist_m,
+      MIN(w.duration_sec) FILTER (WHERE w.duration_sec > 0) AS best_duration_sec
+    FROM courses c
+    LEFT JOIN workouts w ON w.course_id = c.id
+    WHERE (${pattern}::text IS NULL OR c.name ILIKE ${pattern})
+    GROUP BY c.id
+    ORDER BY workout_count DESC, c.name ASC
+    LIMIT 200
+  `);
+
+  return res.rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    surface: r.surface,
+    defaultDistanceM: r.default_distance_m ? Number(r.default_distance_m) : null,
+    hasGps: Boolean(r.has_gps),
+    workoutCount: Number(r.workout_count),
+    lastUsed: r.last_used,
+    avgDistM: r.avg_dist_m ? Number(r.avg_dist_m) : null,
+    bestDurationSec: r.best_duration_sec ? Number(r.best_duration_sec) : null,
+  }));
+}
+
+export async function getFormOptions() {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const gearList = await db
+    .select({
+      id: equipment.id,
+      name: equipment.name,
+      activityType: equipment.activityType,
+      retired: equipment.retired,
+    })
+    .from(equipment)
+    .orderBy(equipment.retired, equipment.name);
+
+  const courseList = await db.execute<{
+    id: string;
+    name: string;
+    cnt: number;
+  }>(sql`
+    SELECT c.id, c.name, COUNT(w.id)::int AS cnt
+    FROM courses c
+    LEFT JOIN workouts w ON w.course_id = c.id
+    GROUP BY c.id
+    ORDER BY cnt DESC, c.name ASC
+  `);
+
+  return {
+    equipment: gearList,
+    courses: courseList.rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      count: Number(r.cnt),
+    })),
+  };
+}
+
+export async function getRacesList() {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const res = await db
+    .select({
+      id: workouts.id,
+      workoutDate: workouts.workoutDate,
+      distanceM: workouts.distanceM,
+      displayDistance: workouts.displayDistance,
+      displayUnit: workouts.displayUnit,
+      durationSec: workouts.durationSec,
+      avgHr: workouts.avgHr,
+      courseName: courses.name,
+      notes: workouts.notes,
+      fieldPlacement: raceResults.fieldPlacement,
+      fieldSize: raceResults.fieldSize,
+      genderPlacement: raceResults.genderPlacement,
+      genderSize: raceResults.genderSize,
+      groupPlacement: raceResults.groupPlacement,
+      groupSize: raceResults.groupSize,
+    })
+    .from(workouts)
+    .leftJoin(courses, eq(workouts.courseId, courses.id))
+    .leftJoin(raceResults, eq(raceResults.workoutId, workouts.id))
+    .where(or(eq(workouts.subtype, "Race"), sql`${raceResults.workoutId} IS NOT NULL`))
+    .orderBy(desc(workouts.workoutDate));
+
+  return res;
+}
+
+export async function getAllExportData() {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const [allCourses, allEquipment, allWorkouts, allIntervals, allExercises, allRaces, allWeights] =
+    await Promise.all([
+      db.select().from(courses),
+      db.select().from(equipment),
+      db.select().from(workouts).orderBy(desc(workouts.workoutDate)),
+      db.select().from(workoutIntervals),
+      db.select().from(workoutExercises),
+      db.select().from(raceResults),
+      db.select().from(bodyWeights).orderBy(desc(bodyWeights.measuredDate)),
+    ]);
+
+  return {
+    exportedAt: new Date().toISOString(),
+    counts: {
+      courses: allCourses.length,
+      equipment: allEquipment.length,
+      workouts: allWorkouts.length,
+      intervals: allIntervals.length,
+      exercises: allExercises.length,
+      raceResults: allRaces.length,
+      bodyWeights: allWeights.length,
+    },
+    courses: allCourses,
+    equipment: allEquipment,
+    workouts: allWorkouts,
+    workoutIntervals: allIntervals,
+    workoutExercises: allExercises,
+    raceResults: allRaces,
+    bodyWeights: allWeights,
+  };
+}

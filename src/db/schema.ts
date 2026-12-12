@@ -1,0 +1,180 @@
+import {
+  pgTable,
+  uuid,
+  text,
+  date,
+  timestamp,
+  doublePrecision,
+  numeric,
+  integer,
+  smallint,
+  boolean,
+  jsonb,
+  index,
+} from "drizzle-orm/pg-core";
+
+export interface CourseRouteGeoJson {
+  waypoints: Array<{ lat: number; lng: number }>;
+  elevations: Array<{ offset: number; alt: number }>;
+}
+
+export const courses = pgTable(
+  "courses",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    legacyId: text("legacy_id").unique(),
+    name: text("name").notNull(),
+    surface: text("surface"),
+    defaultDistanceM: doublePrecision("default_distance_m"),
+    routeGeojson: jsonb("route_geojson").$type<CourseRouteGeoJson | null>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("courses_name_idx").on(t.name)]
+);
+
+export const equipment = pgTable(
+  "equipment",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    legacyId: text("legacy_id").unique(),
+    activityType: text("activity_type").notNull(), // Run, Bike, etc.
+    name: text("name").notNull(),
+    make: text("make"),
+    model: text("model"),
+    serial: text("serial"),
+    purchaseDate: date("purchase_date"),
+    priceUsd: numeric("price_usd", { precision: 10, scale: 2 }),
+    size: text("size"),
+    initialDistanceM: doublePrecision("initial_distance_m").default(0).notNull(),
+    retired: boolean("retired").default(false).notNull(),
+    stravaGearId: text("strava_gear_id").unique(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("equipment_retired_idx").on(t.retired, t.activityType)]
+);
+
+export const workouts = pgTable(
+  "workouts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    legacyId: text("legacy_id").unique(),
+    workoutDate: date("workout_date").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    activityType: text("activity_type").notNull(), // Run, Bike, Swim, Walk, Weights, Other, Health
+    subtype: text("subtype"),
+    distanceM: doublePrecision("distance_m"),
+    displayDistance: numeric("display_distance", { precision: 12, scale: 4 }),
+    displayUnit: text("display_unit"), // mi, km, yd, m
+    durationSec: doublePrecision("duration_sec"),
+    avgHr: integer("avg_hr"),
+    maxHr: integer("max_hr"),
+    restHr: integer("rest_hr"),
+    effort: smallint("effort"),
+    quality: smallint("quality"),
+    excludeFromPr: boolean("exclude_from_pr").default(false).notNull(),
+    tempF: numeric("temp_f", { precision: 6, scale: 2 }),
+    weatherConditions: text("weather_conditions").array(),
+    intervalGroupName: text("interval_group_name"),
+    courseId: uuid("course_id").references(() => courses.id, { onDelete: "set null" }),
+    equipmentId: uuid("equipment_id").references(() => equipment.id, { onDelete: "set null" }),
+    notes: text("notes"),
+    externalUrl: text("external_url"),
+    sourceChannel: text("source_channel"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("workouts_date_idx").on(t.workoutDate),
+    index("workouts_activity_date_idx").on(t.activityType, t.workoutDate),
+    index("workouts_equipment_idx").on(t.equipmentId),
+    index("workouts_course_idx").on(t.courseId),
+  ]
+);
+
+export const workoutIntervals = pgTable(
+  "workout_intervals",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workoutId: uuid("workout_id")
+      .notNull()
+      .references(() => workouts.id, { onDelete: "cascade" }),
+    seqOrder: integer("seq_order").notNull(),
+    intervalType: text("interval_type").notNull(), // Interval, Recovery, Rest
+    distanceM: doublePrecision("distance_m"),
+    displayDistance: numeric("display_distance", { precision: 12, scale: 4 }),
+    displayUnit: text("display_unit"),
+    durationSec: doublePrecision("duration_sec"),
+    avgHr: integer("avg_hr"),
+    maxHr: integer("max_hr"),
+    notes: text("notes"),
+  },
+  (t) => [index("workout_intervals_workout_idx").on(t.workoutId, t.seqOrder)]
+);
+
+export const workoutExercises = pgTable(
+  "workout_exercises",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workoutId: uuid("workout_id")
+      .notNull()
+      .references(() => workouts.id, { onDelete: "cascade" }),
+    seqOrder: integer("seq_order").notNull(),
+    name: text("name").notNull(),
+    sets: integer("sets"),
+    reps: integer("reps"),
+    weightLbs: numeric("weight_lbs", { precision: 8, scale: 2 }),
+    notes: text("notes"),
+  },
+  (t) => [index("workout_exercises_workout_idx").on(t.workoutId, t.seqOrder)]
+);
+
+export const raceResults = pgTable("race_results", {
+  workoutId: uuid("workout_id")
+    .primaryKey()
+    .references(() => workouts.id, { onDelete: "cascade" }),
+  fieldPlacement: integer("field_placement"),
+  fieldSize: integer("field_size"),
+  genderPlacement: integer("gender_placement"),
+  genderSize: integer("gender_size"),
+  groupPlacement: integer("group_placement"),
+  groupSize: integer("group_size"),
+  groupMinAge: integer("group_min_age"),
+  groupMaxAge: integer("group_max_age"),
+});
+
+export const bodyWeights = pgTable(
+  "body_weights",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    measuredDate: date("measured_date").notNull(),
+    weightLbs: numeric("weight_lbs", { precision: 6, scale: 2 }).notNull(),
+    workoutId: uuid("workout_id")
+      .unique()
+      .references(() => workouts.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("body_weights_date_idx").on(t.measuredDate)]
+);
+
+export const stravaConnections = pgTable("strava_connections", {
+  athleteId: text("athlete_id").primaryKey(),
+  athleteName: text("athlete_name"),
+  accessToken: text("access_token").notNull(),
+  refreshToken: text("refresh_token").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  scope: text("scope"),
+  syncAfterDate: date("sync_after_date").default("2026-12-12").notNull(),
+  lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+  webhookSubscriptionId: text("webhook_subscription_id"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type Course = typeof courses.$inferSelect;
+export type Equipment = typeof equipment.$inferSelect;
+export type Workout = typeof workouts.$inferSelect;
+export type WorkoutInterval = typeof workoutIntervals.$inferSelect;
+export type WorkoutExercise = typeof workoutExercises.$inferSelect;
+export type RaceResult = typeof raceResults.$inferSelect;
+export type BodyWeight = typeof bodyWeights.$inferSelect;
+export type StravaConnection = typeof stravaConnections.$inferSelect;
