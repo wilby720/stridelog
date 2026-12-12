@@ -7,8 +7,9 @@
 /.next/
 /out/
 
-# Local data & personal RunningAhead XML backup (never commit personal health data)
+# Local data & personal RunningAhead/Strava exports (never commit personal health data)
 /.data/
+/data/
 *.xml
 
 # Environment secrets
