@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { Search, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Search, ChevronLeft, ChevronRight, X, Users } from "lucide-react";
 import { requireOwner } from "@/lib/require-owner";
-import { getAvailableYears, getWorkoutsList } from "@/lib/queries";
+import { getAvailableYears, getCompanionsList, getWorkoutsList } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
 import {
   ACTIVITY_BADGE_STYLES,
@@ -22,6 +22,7 @@ export default async function TrainingLogPage({
     search?: string;
     equipmentId?: string;
     courseId?: string;
+    companion?: string;
     page?: string;
   }>;
 }) {
@@ -32,11 +33,13 @@ export default async function TrainingLogPage({
   const search = params.search || "";
   const equipmentId = params.equipmentId || undefined;
   const courseId = params.courseId || undefined;
+  const companion = params.companion || undefined;
   const page = params.page && Number.isFinite(Number(params.page)) ? Number(params.page) : 1;
 
-  const [data, years] = await Promise.all([
-    getWorkoutsList({ activity, year, search, equipmentId, courseId, page, pageSize: 30 }),
+  const [data, years, companionsList] = await Promise.all([
+    getWorkoutsList({ activity, year, search, equipmentId, courseId, companion, page, pageSize: 30 }),
     getAvailableYears(),
+    getCompanionsList(),
   ]);
 
   function buildUrl(overrides: Record<string, string | number | undefined>) {
@@ -47,6 +50,7 @@ export default async function TrainingLogPage({
       search: search || undefined,
       equipmentId,
       courseId,
+      companion,
       page: "1",
       ...overrides,
     };
@@ -69,9 +73,10 @@ export default async function TrainingLogPage({
               {data.total.toLocaleString()} matching workouts
               {equipmentId ? " · filtered by equipment" : ""}
               {courseId ? " · filtered by course" : ""}
+              {companion ? ` · with ${companion}` : ""}
             </p>
           </div>
-          {(equipmentId || courseId || search || year || activity !== "All") && (
+          {(equipmentId || courseId || companion || search || year || activity !== "All") && (
             <Link
               href="/log"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 bg-white rounded-lg px-3 py-1.5 self-start"
@@ -111,10 +116,25 @@ export default async function TrainingLogPage({
                 type="text"
                 name="search"
                 defaultValue={search}
-                placeholder="Search notes, courses, shoes, intervals..."
+                placeholder="Search notes, courses, shoes, people, intervals..."
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none"
               />
             </div>
+
+            {companionsList.length > 0 && (
+              <select
+                name="companion"
+                defaultValue={companion ?? ""}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:bg-white focus:outline-none"
+              >
+                <option value="">All People</option>
+                {companionsList.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    With {c.name} ({c.count})
+                  </option>
+                ))}
+              </select>
+            )}
 
             <select
               name="year"
@@ -201,6 +221,20 @@ export default async function TrainingLogPage({
                         </Link>
                         {w.courseName && w.notes && (
                           <div className="text-xs text-slate-400 truncate">{w.notes}</div>
+                        )}
+                        {w.companions && w.companions.length > 0 && (
+                          <div className="mt-1 flex items-center gap-1 flex-wrap">
+                            <Users className="h-3 w-3 text-emerald-600 shrink-0" />
+                            {w.companions.map((person) => (
+                              <Link
+                                key={person}
+                                href={buildUrl({ companion: person, page: 1 })}
+                                className="rounded bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                {person}
+                              </Link>
+                            ))}
+                          </div>
                         )}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-500 max-w-[180px] truncate">

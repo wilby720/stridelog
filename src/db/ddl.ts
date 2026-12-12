@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS workouts (
   interval_group_name TEXT,
   course_id UUID REFERENCES courses(id) ON DELETE SET NULL,
   equipment_id UUID REFERENCES equipment(id) ON DELETE SET NULL,
+  companions TEXT[],
   notes TEXT,
   external_url TEXT,
   source_channel TEXT,
@@ -63,6 +64,8 @@ CREATE INDEX IF NOT EXISTS workouts_date_idx ON workouts (workout_date);
 CREATE INDEX IF NOT EXISTS workouts_activity_date_idx ON workouts (activity_type, workout_date);
 CREATE INDEX IF NOT EXISTS workouts_equipment_idx ON workouts (equipment_id);
 CREATE INDEX IF NOT EXISTS workouts_course_idx ON workouts (course_id);
+ALTER TABLE workouts ADD COLUMN IF NOT EXISTS companions TEXT[];
+CREATE INDEX IF NOT EXISTS workouts_companions_idx ON workouts USING GIN (companions);
 
 CREATE TABLE IF NOT EXISTS workout_intervals (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

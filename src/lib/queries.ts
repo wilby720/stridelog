@@ -626,6 +626,7 @@ export async function getWorkoutsList(filters: {
   search?: string;
   equipmentId?: string;
   courseId?: string;
+  companion?: string;
   page?: number;
   pageSize?: number;
 }) {
@@ -654,6 +655,12 @@ export async function getWorkoutsList(filters: {
   if (filters.courseId) {
     conditions.push(eq(workouts.courseId, filters.courseId));
   }
+  if (filters.companion?.trim()) {
+    const comp = filters.companion.trim();
+    conditions.push(
+      sql`EXISTS (SELECT 1 FROM unnest(COALESCE(${workouts.companions}, ARRAY[]::text[])) AS p WHERE lower(p) = lower(${comp}))`
+    );
+  }
   if (filters.search?.trim()) {
     const pattern = `%${filters.search.trim()}%`;
     conditions.push(
@@ -662,7 +669,8 @@ export async function getWorkoutsList(filters: {
         ilike(workouts.subtype, pattern),
         ilike(courses.name, pattern),
         ilike(equipment.name, pattern),
-        ilike(workouts.intervalGroupName, pattern)
+        ilike(workouts.intervalGroupName, pattern),
+        sql`array_to_string(COALESCE(${workouts.companions}, ARRAY[]::text[]), ', ') ILIKE ${pattern}`
       )
     );
   }
@@ -692,6 +700,7 @@ export async function getWorkoutsList(filters: {
       courseName: courses.name,
       equipmentId: workouts.equipmentId,
       equipmentName: equipment.name,
+      companions: workouts.companions,
       notes: workouts.notes,
       intervalGroupName: workouts.intervalGroupName,
       weightLbs: bodyWeights.weightLbs,
@@ -896,6 +905,8 @@ export async function getFormOptions() {
     ORDER BY cnt DESC, c.name ASC
   `);
 
+  const companionsList = await getCompanionsList();
+
   return {
     equipment: gearList,
     courses: courseList.rows.map((r) => ({
@@ -903,7 +914,26 @@ export async function getFormOptions() {
       name: r.name,
       count: Number(r.cnt),
     })),
+    companions: companionsList,
   };
+}
+
+export async function getCompanionsList(): Promise<Array<{ name: string; count: number }>> {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const res = await db.execute<{ name: string; cnt: number }>(sql`
+    SELECT MIN(p) AS name, COUNT(*)::int AS cnt
+    FROM workouts, unnest(COALESCE(companions, ARRAY[]::text[])) AS p
+    WHERE trim(p) <> ''
+    GROUP BY lower(trim(p))
+    ORDER BY cnt DESC, MIN(p) ASC
+  `);
+
+  return res.rows.map((r) => ({
+    name: r.name,
+    count: Number(r.cnt),
+  }));
 }
 
 export async function getRacesList() {

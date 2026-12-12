@@ -78,6 +78,7 @@ export const workouts = pgTable(
     intervalGroupName: text("interval_group_name"),
     courseId: uuid("course_id").references(() => courses.id, { onDelete: "set null" }),
     equipmentId: uuid("equipment_id").references(() => equipment.id, { onDelete: "set null" }),
+    companions: text("companions").array(),
     notes: text("notes"),
     externalUrl: text("external_url"),
     sourceChannel: text("source_channel"),

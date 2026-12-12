@@ -66,6 +66,7 @@ const workoutPayloadSchema = z.object({
   newCourseName: z.string().optional().default(""),
   equipmentId: z.string().optional().default(""),
   bodyWeightLbs: z.string().optional().default(""),
+  companions: z.array(z.string()).optional().default([]),
   intervalGroupName: z.string().optional().default(""),
   notes: z.string().optional().default(""),
   externalUrl: z.string().optional().default(""),
@@ -116,6 +117,19 @@ export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: stri
   const displayUnit = distNum != null ? unit : null;
   const durationSec = parseDurationToSeconds(data.duration);
 
+  // Normalize & deduplicate companion names case-insensitively
+  const seenCompanions = new Set<string>();
+  const normalizedCompanions: string[] = [];
+  for (const rawName of data.companions) {
+    const cleaned = rawName.replace(/\s+/g, " ").trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (!seenCompanions.has(key)) {
+      seenCompanions.add(key);
+      normalizedCompanions.push(cleaned);
+    }
+  }
+
   const workoutValues = {
     workoutDate: data.workoutDate,
     activityType: data.activityType,
@@ -135,6 +149,7 @@ export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: stri
     intervalGroupName: data.intervalGroupName.trim() || null,
     courseId: resolvedCourseId,
     equipmentId: data.equipmentId.trim() || null,
+    companions: normalizedCompanions.length > 0 ? normalizedCompanions : null,
     notes: data.notes.trim() || null,
     externalUrl: data.externalUrl.trim() || null,
     sourceChannel: "web",
