@@ -240,6 +240,15 @@ export function mapStravaSportType(
   if (raw.includes("walk") || raw.includes("hike")) {
     return { activityType: "Walk", subtype: "Default" };
   }
+  if (raw.includes("stair")) {
+    return { activityType: "Stair-Stepper", subtype: "Default" };
+  }
+  if (raw.includes("elliptical")) {
+    return { activityType: "Elliptical", subtype: "Default" };
+  }
+  if (raw.includes("highintensityinterval") || raw.includes("hiit")) {
+    return { activityType: "HIIT", subtype: "Intervals" };
+  }
   if (raw.includes("weight") || raw.includes("strength") || raw.includes("crossfit")) {
     return { activityType: "Weights", subtype: "Strength" };
   }

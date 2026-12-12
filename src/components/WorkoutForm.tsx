@@ -87,7 +87,15 @@ export function WorkoutForm({
     const nextSubs = ACTIVITY_SUBTYPES[nextType] ?? ["Default"];
     setSubtype(nextSubs[0]);
     if (nextType === "Swim") setUnit("yd");
-    else if (nextType === "Run" || nextType === "Bike" || nextType === "Walk") setUnit("mi");
+    else if (
+      nextType === "Run" ||
+      nextType === "Bike" ||
+      nextType === "Walk" ||
+      nextType === "Stair-Stepper" ||
+      nextType === "Elliptical"
+    ) {
+      setUnit("mi");
+    }
   }
 
   function toggleWeather(cond: string) {
@@ -790,7 +798,7 @@ export function WorkoutForm({
       </section>
 
       {/* Strength Exercises */}
-      {(activityType === "Weights" || exercises.length > 0) && (
+      {(activityType === "Weights" || activityType === "HIIT" || exercises.length > 0) && (
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
             <div>
