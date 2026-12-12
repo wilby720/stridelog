@@ -137,6 +137,7 @@ async function main() {
   const db = getDb();
 
   const apply = process.argv.includes("--apply");
+  const includeWalks = process.argv.includes("--include-walks");
   const csvPath =
     process.argv.find((a) => a.endsWith(".csv")) ||
     path.resolve(process.cwd(), "data/export_122815941 (1)/activities.csv");
@@ -374,8 +375,8 @@ async function main() {
       continue;
     }
 
-    // Pack 4 (Walks) is intentionally skipped per approved proposal
-    if (s.mappedType === "Walk") continue;
+    // Pack 4 (Walks): only include when --include-walks is passed
+    if (s.mappedType === "Walk" && !includeWalks) continue;
 
     // Skip non-workout chore ("Shoveling snow is terrible")
     if (s.localDate === "2025-03-19" && s.mappedType === "Other") continue;
@@ -398,14 +399,18 @@ async function main() {
     toInsert.push(s);
   }
 
-  console.log("=== PACK 1: MISSING NON-WALK WORKOUTS TO INSERT ===");
+  console.log(`=== PACK 1${includeWalks ? " + PACK 4 (WALKS)" : ""}: MISSING WORKOUTS TO INSERT ===`);
   console.log(`Total to insert: ${toInsert.length}`);
-  for (const s of toInsert) {
+  const previewLimit = toInsert.length > 45 ? 15 : toInsert.length;
+  for (const s of toInsert.slice(0, previewLimit)) {
     const mi = s.distM > 0 ? `${(s.distM / MILE_METERS).toFixed(2)} mi` : "—";
     const mins = Math.round((s.movingSec || s.elapsedSec) / 60);
     console.log(
       `  + ${s.localDate} | ${s.mappedType.padEnd(13)} (${s.mappedSubtype.padEnd(9)}) | ${mi.padStart(8)} | ${String(mins).padStart(3)}m | HR=${s.avgHr ?? "-"} | "${s.name}"`
     );
+  }
+  if (toInsert.length > previewLimit) {
+    console.log(`  ... and ${toInsert.length - previewLimit} more rows.`);
   }
 
   console.log("\n=== PACK 2: EXISTING ACTIVITY TYPE UPGRADES ===");
