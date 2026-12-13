@@ -453,7 +453,7 @@ export async function getDashboardData(requestedYear?: number): Promise<Dashboar
     }
   }
 
-  // Rolling Run Totals (Last 7 days & Last 30 days, inclusive of today)
+  // Rolling Run Totals (Last 7 days & Last 30 days, inclusive of today in local Central time)
   const rollingWindows: Array<{ label: string; days: number }> = [
     { label: "Last 7 days", days: 7 },
     { label: "Last 30 days", days: 30 },
@@ -468,16 +468,19 @@ export async function getDashboardData(requestedYear?: number): Promise<Dashboar
       paced_m: number;
       paced_s: number;
     }>(sql`
+      WITH today_local AS (
+        SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'America/Chicago')::date AS d
+      )
       SELECT
         COUNT(*)::int AS cnt,
         COALESCE(SUM(distance_m), 0) AS dist_m,
         COALESCE(SUM(duration_sec), 0) AS dur_s,
         COALESCE(SUM(CASE WHEN distance_m > 0 AND duration_sec > 0 THEN distance_m ELSE 0 END), 0) AS paced_m,
         COALESCE(SUM(CASE WHEN distance_m > 0 AND duration_sec > 0 THEN duration_sec ELSE 0 END), 0) AS paced_s
-      FROM workouts
+      FROM workouts, today_local
       WHERE activity_type = 'Run'
-        AND workout_date >= (CURRENT_DATE - ${offsetDays} * INTERVAL '1 day')::date
-        AND workout_date <= CURRENT_DATE
+        AND workout_date >= (today_local.d - ${offsetDays} * INTERVAL '1 day')::date
+        AND workout_date <= today_local.d
     `);
     const row = rollRes.rows[0];
     rollingRunTotals.push({
@@ -490,7 +493,7 @@ export async function getDashboardData(requestedYear?: number): Promise<Dashboar
     });
   }
 
-  // Weekly Run Stats (Last 6 ISO Monday–Sunday weeks)
+  // Weekly Run Stats (Last 6 calendar Sunday–Saturday weeks)
   const weeklyRunRes = await db.execute<{
     wk_start: string;
     wk_end: string;
@@ -500,10 +503,16 @@ export async function getDashboardData(requestedYear?: number): Promise<Dashboar
     paced_m: number;
     paced_s: number;
   }>(sql`
-    WITH wk_series AS (
+    WITH cur_sun AS (
+      SELECT (
+        (CURRENT_TIMESTAMP AT TIME ZONE 'America/Chicago')::date
+        - EXTRACT(DOW FROM (CURRENT_TIMESTAMP AT TIME ZONE 'America/Chicago')::date)::int
+      )::date AS sun_start
+    ),
+    wk_series AS (
       SELECT generate_series(
-        date_trunc('week', CURRENT_DATE)::date - INTERVAL '5 weeks',
-        date_trunc('week', CURRENT_DATE)::date,
+        (SELECT sun_start FROM cur_sun) - INTERVAL '5 weeks',
+        (SELECT sun_start FROM cur_sun),
         INTERVAL '1 week'
       )::date AS wk_start
     )
