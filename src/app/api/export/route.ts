@@ -26,6 +26,18 @@ export async function GET(request: Request) {
   if (format === "csv") {
     const courseMap = new Map(data.courses.map((c) => [c.id, c.name]));
     const gearMap = new Map(data.equipment.map((e) => [e.id, e.name]));
+    const personMap = new Map(data.people.map((p) => [p.id, p.name]));
+    const workoutPeopleMap = new Map<string, string[]>();
+    for (const wp of data.workoutPeople) {
+      const personName = personMap.get(wp.personId);
+      if (!personName) continue;
+      const list = workoutPeopleMap.get(wp.workoutId) ?? [];
+      list.push(personName);
+      workoutPeopleMap.set(wp.workoutId, list);
+    }
+    for (const names of workoutPeopleMap.values()) {
+      names.sort((a, b) => a.localeCompare(b));
+    }
     const weightMap = new Map(
       data.bodyWeights
         .filter((w) => w.workoutId)
@@ -66,7 +78,7 @@ export async function GET(request: Request) {
           w.maxHr ?? "",
           w.courseId ? courseMap.get(w.courseId) ?? "" : "",
           w.equipmentId ? gearMap.get(w.equipmentId) ?? "" : "",
-          (w.companions ?? []).join("; "),
+          (workoutPeopleMap.get(w.id) ?? []).join("; "),
           weightMap.get(w.id) ?? "",
           w.tempF ?? "",
           w.notes ?? "",

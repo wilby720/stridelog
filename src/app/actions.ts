@@ -2,17 +2,19 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, ensureLocalSchema } from "@/db";
 import {
   bodyWeights,
   courses,
   equipment,
+  people,
   raceResults,
   stravaConnections,
   workoutExercises,
   workoutIntervals,
+  workoutPeople,
   workouts,
 } from "@/db/schema";
 import { requireOwner } from "@/lib/require-owner";
@@ -119,14 +121,14 @@ export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: stri
 
   // Normalize & deduplicate companion names case-insensitively
   const seenCompanions = new Set<string>();
-  const normalizedCompanions: string[] = [];
+  const normalizedCompanions: Array<{ name: string; normalizedName: string }> = [];
   for (const rawName of data.companions) {
     const cleaned = rawName.replace(/\s+/g, " ").trim();
     if (!cleaned) continue;
     const key = cleaned.toLowerCase();
     if (!seenCompanions.has(key)) {
       seenCompanions.add(key);
-      normalizedCompanions.push(cleaned);
+      normalizedCompanions.push({ name: cleaned, normalizedName: key });
     }
   }
 
@@ -149,7 +151,6 @@ export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: stri
     intervalGroupName: data.intervalGroupName.trim() || null,
     courseId: resolvedCourseId,
     equipmentId: data.equipmentId.trim() || null,
-    companions: normalizedCompanions.length > 0 ? normalizedCompanions : null,
     notes: data.notes.trim() || null,
     externalUrl: data.externalUrl.trim() || null,
     sourceChannel: "web",
@@ -162,6 +163,7 @@ export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: stri
     await db.update(workouts).set(workoutValues).where(eq(workouts.id, workoutId));
     await db.delete(workoutIntervals).where(eq(workoutIntervals.workoutId, workoutId));
     await db.delete(workoutExercises).where(eq(workoutExercises.workoutId, workoutId));
+    await db.delete(workoutPeople).where(eq(workoutPeople.workoutId, workoutId));
     await db.delete(raceResults).where(eq(raceResults.workoutId, workoutId));
     await db.delete(bodyWeights).where(eq(bodyWeights.workoutId, workoutId));
   } else {
@@ -170,6 +172,31 @@ export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: stri
       .values(workoutValues)
       .returning({ id: workouts.id });
     workoutId = inserted.id;
+  }
+
+  // Tagged people (upsert canonical records, then link via workout_people)
+  if (normalizedCompanions.length > 0) {
+    await db
+      .insert(people)
+      .values(normalizedCompanions)
+      .onConflictDoNothing({ target: people.normalizedName });
+
+    const resolvedPeople = await db
+      .select({ id: people.id })
+      .from(people)
+      .where(
+        inArray(
+          people.normalizedName,
+          normalizedCompanions.map((p) => p.normalizedName)
+        )
+      );
+
+    if (resolvedPeople.length > 0) {
+      await db
+        .insert(workoutPeople)
+        .values(resolvedPeople.map((p) => ({ workoutId, personId: p.id })))
+        .onConflictDoNothing();
+    }
   }
 
   // Intervals
@@ -247,6 +274,7 @@ export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: stri
   revalidatePath("/log");
   revalidatePath("/equipment");
   revalidatePath("/courses");
+  revalidatePath("/people");
   revalidatePath(`/workouts/${workoutId}`);
 
   return { id: workoutId };
@@ -263,6 +291,7 @@ export async function deleteWorkoutAction(id: string) {
   revalidatePath("/log");
   revalidatePath("/equipment");
   revalidatePath("/courses");
+  revalidatePath("/people");
   redirect("/log");
 }
 
@@ -384,4 +413,118 @@ export async function updateEquipmentStravaGearIdAction(
     .where(eq(equipment.id, validId));
   revalidatePath("/settings");
   revalidatePath("/equipment");
+}
+
+const personPayloadSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().min(1, "Name is required"),
+  notes: z.string().optional().default(""),
+});
+
+export type PersonPayload = z.infer<typeof personPayloadSchema>;
+
+export async function savePersonAction(raw: PersonPayload) {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const data = personPayloadSchema.parse(raw);
+  const cleanedName = data.name.replace(/\s+/g, " ").trim();
+  if (!cleanedName) {
+    throw new Error("Name is required.");
+  }
+  const normalizedName = cleanedName.toLowerCase();
+  const notes = data.notes.trim() || null;
+
+  const conflictCondition = data.id
+    ? and(eq(people.normalizedName, normalizedName), ne(people.id, data.id))
+    : eq(people.normalizedName, normalizedName);
+
+  const existing = await db
+    .select({ id: people.id, name: people.name })
+    .from(people)
+    .where(conflictCondition)
+    .limit(1);
+
+  if (existing.length > 0) {
+    throw new Error(
+      `A person named "${existing[0].name}" already exists. Use Merge if you want to combine them.`
+    );
+  }
+
+  if (data.id) {
+    await db
+      .update(people)
+      .set({ name: cleanedName, normalizedName, notes })
+      .where(eq(people.id, data.id));
+  } else {
+    await db.insert(people).values({
+      name: cleanedName,
+      normalizedName,
+      notes,
+    });
+  }
+
+  revalidatePath("/people");
+  revalidatePath("/log");
+  revalidatePath("/workouts/new");
+}
+
+export async function mergePeopleAction(raw: { sourceId: string; targetId: string }) {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const { sourceId, targetId } = z
+    .object({
+      sourceId: z.string().uuid(),
+      targetId: z.string().uuid(),
+    })
+    .parse(raw);
+
+  if (sourceId === targetId) {
+    throw new Error("Choose two different people to merge.");
+  }
+
+  const [source] = await db.select().from(people).where(eq(people.id, sourceId)).limit(1);
+  const [target] = await db.select().from(people).where(eq(people.id, targetId)).limit(1);
+  if (!source || !target) {
+    throw new Error("One of the selected people could not be found.");
+  }
+
+  // Re-link all workouts from source to target without creating duplicates
+  await db.execute(sql`
+    INSERT INTO workout_people (workout_id, person_id)
+    SELECT workout_id, ${targetId}::uuid
+    FROM workout_people
+    WHERE person_id = ${sourceId}::uuid
+    ON CONFLICT (workout_id, person_id) DO NOTHING
+  `);
+
+  // Preserve notes from source if present and not already on target
+  if (source.notes?.trim()) {
+    const targetNotes = target.notes?.trim() ?? "";
+    const sourceNotes = source.notes.trim();
+    if (!targetNotes.includes(sourceNotes)) {
+      const combinedNotes = targetNotes ? `${targetNotes}\n\n${sourceNotes}` : sourceNotes;
+      await db.update(people).set({ notes: combinedNotes }).where(eq(people.id, targetId));
+    }
+  }
+
+  // Delete source person (cascades remaining source links)
+  await db.delete(people).where(eq(people.id, sourceId));
+
+  revalidatePath("/people");
+  revalidatePath("/log");
+  revalidatePath("/workouts/new");
+}
+
+export async function deletePersonAction(id: string) {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const validId = z.string().uuid().parse(id);
+  await db.delete(people).where(eq(people.id, validId));
+
+  revalidatePath("/people");
+  revalidatePath("/log");
+  revalidatePath("/workouts/new");
 }

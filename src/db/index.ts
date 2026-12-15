@@ -6,6 +6,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite, type PgliteDatabase } from "drizzle-orm/pglite";
 import * as schema from "./schema";
 import { SCHEMA_DDL } from "./ddl";
+import { migrateLegacyCompanionsColumn } from "./migrations";
 
 export type AppDatabase = PgliteDatabase<typeof schema>;
 
@@ -46,10 +47,16 @@ export function getDb(): AppDatabase {
 
 export async function ensureLocalSchema(): Promise<void> {
   getDb();
-  if (!globalCache.__exercisePglite) return;
+  const pglite = globalCache.__exercisePglite;
+  if (!pglite) return;
   if (!globalCache.__exerciseSchemaReady) {
-    globalCache.__exerciseSchemaReady = globalCache.__exercisePglite
+    globalCache.__exerciseSchemaReady = pglite
       .exec(SCHEMA_DDL)
+      .then(() =>
+        migrateLegacyCompanionsColumn({
+          query: (stmt) => pglite.query(stmt),
+        })
+      )
       .then(() => undefined);
   }
   await globalCache.__exerciseSchemaReady;

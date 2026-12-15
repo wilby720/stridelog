@@ -238,7 +238,7 @@ export default async function DashboardPage({
                   Weekly Run Stats
                 </h2>
               </div>
-              <span className="text-xs text-slate-400">Last 6 weeks (Sun – Sat)</span>
+              <span className="text-xs text-slate-400">Last 6 weeks (Mon – Sun)</span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">

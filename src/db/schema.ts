@@ -11,6 +11,7 @@ import {
   boolean,
   jsonb,
   index,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 
 export interface CourseRouteGeoJson {
@@ -78,7 +79,6 @@ export const workouts = pgTable(
     intervalGroupName: text("interval_group_name"),
     courseId: uuid("course_id").references(() => courses.id, { onDelete: "set null" }),
     equipmentId: uuid("equipment_id").references(() => equipment.id, { onDelete: "set null" }),
-    companions: text("companions").array(),
     notes: text("notes"),
     externalUrl: text("external_url"),
     sourceChannel: text("source_channel"),
@@ -158,6 +158,35 @@ export const bodyWeights = pgTable(
   (t) => [index("body_weights_date_idx").on(t.measuredDate)]
 );
 
+export const people = pgTable(
+  "people",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name").notNull(),
+    normalizedName: text("normalized_name").notNull().unique(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("people_name_idx").on(t.name)]
+);
+
+export const workoutPeople = pgTable(
+  "workout_people",
+  {
+    workoutId: uuid("workout_id")
+      .notNull()
+      .references(() => workouts.id, { onDelete: "cascade" }),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workoutId, t.personId] }),
+    index("workout_people_person_idx").on(t.personId, t.workoutId),
+  ]
+);
+
 export const stravaConnections = pgTable("strava_connections", {
   athleteId: text("athlete_id").primaryKey(),
   athleteName: text("athlete_name"),
@@ -178,4 +207,6 @@ export type WorkoutInterval = typeof workoutIntervals.$inferSelect;
 export type WorkoutExercise = typeof workoutExercises.$inferSelect;
 export type RaceResult = typeof raceResults.$inferSelect;
 export type BodyWeight = typeof bodyWeights.$inferSelect;
+export type Person = typeof people.$inferSelect;
+export type WorkoutPerson = typeof workoutPeople.$inferSelect;
 export type StravaConnection = typeof stravaConnections.$inferSelect;

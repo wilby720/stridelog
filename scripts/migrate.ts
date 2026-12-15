@@ -5,6 +5,7 @@ import { drizzle as drizzleNeon } from "drizzle-orm/neon-http";
 import { sql as drizzleSql } from "drizzle-orm";
 import { PGlite } from "@electric-sql/pglite";
 import { SCHEMA_DDL } from "../src/db/ddl";
+import { migrateLegacyCompanionsColumn } from "../src/db/migrations";
 
 function loadEnvLocal() {
   const envPath = path.resolve(process.cwd(), ".env.local");
@@ -40,6 +41,14 @@ async function main() {
       await db.execute(drizzleSql.raw(stmt));
     }
     console.log(`Applied ${statements.length} DDL statements to remote PostgreSQL.`);
+    const migration = await migrateLegacyCompanionsColumn({
+      query: (stmt) => db.execute(drizzleSql.raw(stmt)),
+    });
+    if (migration.migrated) {
+      console.log(
+        `Migrated legacy workouts.companions -> people (${migration.peopleCount} people, ${migration.linksCount} links) and dropped legacy column.`
+      );
+    }
   } else {
     const dataDir =
       databaseUrl && databaseUrl.startsWith("pglite://")
@@ -49,6 +58,14 @@ async function main() {
     console.log(`Applying schema to local embedded PostgreSQL at ${dataDir}...`);
     const pglite = new PGlite(dataDir);
     await pglite.exec(SCHEMA_DDL);
+    const migration = await migrateLegacyCompanionsColumn({
+      query: (stmt) => pglite.query(stmt),
+    });
+    if (migration.migrated) {
+      console.log(
+        `Migrated legacy workouts.companions -> people (${migration.peopleCount} people, ${migration.linksCount} links) and dropped legacy column.`
+      );
+    }
     await pglite.close();
     console.log("Local PostgreSQL schema ready.");
   }

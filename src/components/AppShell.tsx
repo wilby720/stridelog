@@ -7,6 +7,7 @@ import {
   MapPin,
   Plus,
   Settings,
+  Users,
   LogOut,
   ShieldCheck,
   AlertTriangle,
@@ -20,6 +21,7 @@ const NAV_ITEMS = [
   { href: "/log", label: "Training Log", icon: ListFilter },
   { href: "/equipment", label: "Gear & Shoes", icon: Footprints },
   { href: "/courses", label: "Courses & Races", icon: MapPin },
+  { href: "/people", label: "People", icon: Users },
   { href: "/settings", label: "Backup & Security", icon: Settings },
 ];
 

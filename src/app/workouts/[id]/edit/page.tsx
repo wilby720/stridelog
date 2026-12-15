@@ -17,7 +17,7 @@ export default async function EditWorkoutPage({
   const [detail, options] = await Promise.all([getWorkoutDetail(id), getFormOptions()]);
   if (!detail) notFound();
 
-  const { workout, race, weight, intervals, exercises } = detail;
+  const { workout, race, weight, intervals, exercises, companions } = detail;
 
   return (
     <AppShell owner={owner} activePath="/log">
@@ -49,7 +49,7 @@ export default async function EditWorkoutPage({
             courseId: workout.courseId ?? "",
             equipmentId: workout.equipmentId ?? "",
             bodyWeightLbs: weight?.weightLbs ? String(Number(weight.weightLbs)) : "",
-            companions: workout.companions ?? [],
+            companions: companions.map((p) => p.name),
             intervalGroupName: workout.intervalGroupName ?? "",
             notes: workout.notes ?? "",
             externalUrl: workout.externalUrl ?? "",

@@ -18,7 +18,7 @@ const WEATHER_OPTIONS = ["Sunny", "PartlyCloudy", "Overcast", "Rain", "Humid", "
 interface FormOptions {
   equipment: Array<{ id: string; name: string; activityType: string; retired: boolean }>;
   courses: Array<{ id: string; name: string; count: number }>;
-  companions: Array<{ name: string; count: number }>;
+  companions: Array<{ id: string; name: string; count: number }>;
 }
 
 export function WorkoutForm({
@@ -537,7 +537,7 @@ export function WorkoutForm({
           </div>
           <datalist id="companion-suggestions">
             {options.companions.map((c) => (
-              <option key={c.name} value={c.name} />
+              <option key={c.id} value={c.name} />
             ))}
           </datalist>
           {options.companions.length > 0 && (
@@ -550,7 +550,7 @@ export function WorkoutForm({
                 .slice(0, 8)
                 .map((c) => (
                   <button
-                    key={c.name}
+                    key={c.id}
                     type="button"
                     onClick={() => addCompanion(c.name)}
                     className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 transition cursor-pointer"

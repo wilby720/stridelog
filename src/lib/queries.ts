@@ -1,16 +1,42 @@
-import { and, desc, eq, gte, ilike, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql } from "drizzle-orm";
 import { db, ensureLocalSchema } from "@/db";
 import {
   bodyWeights,
   courses,
   equipment,
+  people,
   raceResults,
   workoutExercises,
   workoutIntervals,
+  workoutPeople,
   workouts,
 } from "@/db/schema";
 import { requireOwner } from "@/lib/require-owner";
 import { formatPace, MILE_METERS, YARD_METERS } from "@/lib/units";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizePersonName(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+export interface PersonRef {
+  id: string;
+  name: string;
+}
+
+export interface PersonSummary {
+  id: string;
+  name: string;
+  notes: string | null;
+  createdAt: string;
+  workoutCount: number;
+  totalMiles: number;
+  totalDurationSec: number;
+  firstWorkoutDate: string | null;
+  lastWorkoutDate: string | null;
+  activityTypes: string[];
+}
 
 export interface DashboardSummary {
   selectedYear: number;
@@ -493,7 +519,7 @@ export async function getDashboardData(requestedYear?: number): Promise<Dashboar
     });
   }
 
-  // Weekly Run Stats (Last 6 calendar Sunday–Saturday weeks)
+  // Weekly Run Stats (Last 6 calendar Monday–Sunday weeks in local Central time)
   const weeklyRunRes = await db.execute<{
     wk_start: string;
     wk_end: string;
@@ -503,16 +529,16 @@ export async function getDashboardData(requestedYear?: number): Promise<Dashboar
     paced_m: number;
     paced_s: number;
   }>(sql`
-    WITH cur_sun AS (
+    WITH cur_mon AS (
       SELECT (
         (CURRENT_TIMESTAMP AT TIME ZONE 'America/Chicago')::date
-        - EXTRACT(DOW FROM (CURRENT_TIMESTAMP AT TIME ZONE 'America/Chicago')::date)::int
-      )::date AS sun_start
+        - (EXTRACT(ISODOW FROM (CURRENT_TIMESTAMP AT TIME ZONE 'America/Chicago')::date)::int - 1)
+      )::date AS mon_start
     ),
     wk_series AS (
       SELECT generate_series(
-        (SELECT sun_start FROM cur_sun) - INTERVAL '5 weeks',
-        (SELECT sun_start FROM cur_sun),
+        (SELECT mon_start FROM cur_mon) - INTERVAL '5 weeks',
+        (SELECT mon_start FROM cur_mon),
         INTERVAL '1 week'
       )::date AS wk_start
     )
@@ -583,18 +609,18 @@ export async function getCalendarMonth(year: number, month: number) {
   await requireOwner();
   await ensureLocalSchema();
 
-  // Month is 1-12; fetch full padded grid from Sunday of first week to Saturday of last week
+  // Month is 1-12; fetch full padded grid from Monday of first week to Sunday of last week
   const firstOfMonth = new Date(Date.UTC(year, month - 1, 1));
   const lastOfMonth = new Date(Date.UTC(year, month, 0));
 
-  const startDow = firstOfMonth.getUTCDay(); // 0=Sun
-  const endDow = lastOfMonth.getUTCDay();
+  const startOffset = (firstOfMonth.getUTCDay() + 6) % 7; // 0=Mon .. 6=Sun
+  const endOffset = (lastOfMonth.getUTCDay() + 6) % 7;
 
   const gridStart = new Date(firstOfMonth);
-  gridStart.setUTCDate(firstOfMonth.getUTCDate() - startDow);
+  gridStart.setUTCDate(firstOfMonth.getUTCDate() - startOffset);
 
   const gridEnd = new Date(lastOfMonth);
-  gridEnd.setUTCDate(lastOfMonth.getUTCDate() + (6 - endDow));
+  gridEnd.setUTCDate(lastOfMonth.getUTCDate() + (6 - endOffset));
 
   const startStr = gridStart.toISOString().slice(0, 10);
   const endStr = gridEnd.toISOString().slice(0, 10);
@@ -635,6 +661,7 @@ export async function getWorkoutsList(filters: {
   search?: string;
   equipmentId?: string;
   courseId?: string;
+  personId?: string;
   companion?: string;
   page?: number;
   pageSize?: number;
@@ -664,10 +691,19 @@ export async function getWorkoutsList(filters: {
   if (filters.courseId) {
     conditions.push(eq(workouts.courseId, filters.courseId));
   }
-  if (filters.companion?.trim()) {
-    const comp = filters.companion.trim();
+  if (filters.personId?.trim()) {
+    const pid = filters.personId.trim();
+    if (UUID_RE.test(pid)) {
+      conditions.push(
+        sql`EXISTS (SELECT 1 FROM workout_people wp WHERE wp.workout_id = ${workouts.id} AND wp.person_id = ${pid}::uuid)`
+      );
+    } else {
+      conditions.push(sql`FALSE`);
+    }
+  } else if (filters.companion?.trim()) {
+    const norm = normalizePersonName(filters.companion);
     conditions.push(
-      sql`EXISTS (SELECT 1 FROM unnest(COALESCE(${workouts.companions}, ARRAY[]::text[])) AS p WHERE lower(p) = lower(${comp}))`
+      sql`EXISTS (SELECT 1 FROM workout_people wp JOIN people p ON p.id = wp.person_id WHERE wp.workout_id = ${workouts.id} AND p.normalized_name = ${norm})`
     );
   }
   if (filters.search?.trim()) {
@@ -679,7 +715,7 @@ export async function getWorkoutsList(filters: {
         ilike(courses.name, pattern),
         ilike(equipment.name, pattern),
         ilike(workouts.intervalGroupName, pattern),
-        sql`array_to_string(COALESCE(${workouts.companions}, ARRAY[]::text[]), ', ') ILIKE ${pattern}`
+        sql`EXISTS (SELECT 1 FROM workout_people wp JOIN people p ON p.id = wp.person_id WHERE wp.workout_id = ${workouts.id} AND p.name ILIKE ${pattern})`
       )
     );
   }
@@ -693,7 +729,7 @@ export async function getWorkoutsList(filters: {
     .leftJoin(equipment, eq(workouts.equipmentId, equipment.id))
     .where(whereClause);
 
-  const items = await db
+  const rawItems = await db
     .select({
       id: workouts.id,
       workoutDate: workouts.workoutDate,
@@ -709,7 +745,6 @@ export async function getWorkoutsList(filters: {
       courseName: courses.name,
       equipmentId: workouts.equipmentId,
       equipmentName: equipment.name,
-      companions: workouts.companions,
       notes: workouts.notes,
       intervalGroupName: workouts.intervalGroupName,
       weightLbs: bodyWeights.weightLbs,
@@ -722,6 +757,32 @@ export async function getWorkoutsList(filters: {
     .orderBy(desc(workouts.workoutDate), desc(workouts.startedAt), desc(workouts.createdAt))
     .limit(pageSize)
     .offset(offset);
+
+  const peopleByWorkout = new Map<string, PersonRef[]>();
+  if (rawItems.length > 0) {
+    const workoutIds = rawItems.map((w) => w.id);
+    const linkedPeople = await db
+      .select({
+        workoutId: workoutPeople.workoutId,
+        id: people.id,
+        name: people.name,
+      })
+      .from(workoutPeople)
+      .innerJoin(people, eq(workoutPeople.personId, people.id))
+      .where(inArray(workoutPeople.workoutId, workoutIds))
+      .orderBy(asc(people.name));
+
+    for (const lp of linkedPeople) {
+      const list = peopleByWorkout.get(lp.workoutId) ?? [];
+      list.push({ id: lp.id, name: lp.name });
+      peopleByWorkout.set(lp.workoutId, list);
+    }
+  }
+
+  const items = rawItems.map((w) => ({
+    ...w,
+    companions: peopleByWorkout.get(w.id) ?? [],
+  }));
 
   return {
     items,
@@ -766,10 +827,21 @@ export async function getWorkoutDetail(id: string) {
     .where(eq(workoutExercises.workoutId, id))
     .orderBy(workoutExercises.seqOrder);
 
+  const companions = await db
+    .select({
+      id: people.id,
+      name: people.name,
+    })
+    .from(workoutPeople)
+    .innerJoin(people, eq(workoutPeople.personId, people.id))
+    .where(eq(workoutPeople.workoutId, id))
+    .orderBy(asc(people.name));
+
   return {
     ...row,
     intervals,
     exercises,
+    companions,
   };
 }
 
@@ -927,21 +999,72 @@ export async function getFormOptions() {
   };
 }
 
-export async function getCompanionsList(): Promise<Array<{ name: string; count: number }>> {
+export async function getCompanionsList(): Promise<
+  Array<{ id: string; name: string; count: number }>
+> {
   await requireOwner();
   await ensureLocalSchema();
 
-  const res = await db.execute<{ name: string; cnt: number }>(sql`
-    SELECT MIN(p) AS name, COUNT(*)::int AS cnt
-    FROM workouts, unnest(COALESCE(companions, ARRAY[]::text[])) AS p
-    WHERE trim(p) <> ''
-    GROUP BY lower(trim(p))
-    ORDER BY cnt DESC, MIN(p) ASC
+  const res = await db.execute<{ id: string; name: string; cnt: number }>(sql`
+    SELECT p.id, p.name, COUNT(wp.workout_id)::int AS cnt
+    FROM people p
+    LEFT JOIN workout_people wp ON wp.person_id = p.id
+    GROUP BY p.id
+    ORDER BY cnt DESC, lower(p.name) ASC
   `);
 
   return res.rows.map((r) => ({
+    id: r.id,
     name: r.name,
     count: Number(r.cnt),
+  }));
+}
+
+export async function getPeopleList(): Promise<PersonSummary[]> {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const res = await db.execute<{
+    id: string;
+    name: string;
+    notes: string | null;
+    created_at: string;
+    workout_count: number;
+    total_distance_m: number;
+    total_duration_sec: number;
+    first_workout_date: string | null;
+    last_workout_date: string | null;
+    activity_types: string | null;
+  }>(sql`
+    SELECT
+      p.id,
+      p.name,
+      p.notes,
+      p.created_at::text AS created_at,
+      COUNT(w.id)::int AS workout_count,
+      COALESCE(SUM(w.distance_m), 0) AS total_distance_m,
+      COALESCE(SUM(w.duration_sec), 0) AS total_duration_sec,
+      MIN(w.workout_date)::text AS first_workout_date,
+      MAX(w.workout_date)::text AS last_workout_date,
+      string_agg(DISTINCT w.activity_type, ',' ORDER BY w.activity_type) AS activity_types
+    FROM people p
+    LEFT JOIN workout_people wp ON wp.person_id = p.id
+    LEFT JOIN workouts w ON w.id = wp.workout_id
+    GROUP BY p.id
+    ORDER BY workout_count DESC, last_workout_date DESC NULLS LAST, lower(p.name) ASC
+  `);
+
+  return res.rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    notes: r.notes,
+    createdAt: r.created_at,
+    workoutCount: Number(r.workout_count),
+    totalMiles: Number(r.total_distance_m) / MILE_METERS,
+    totalDurationSec: Number(r.total_duration_sec),
+    firstWorkoutDate: r.first_workout_date,
+    lastWorkoutDate: r.last_workout_date,
+    activityTypes: r.activity_types ? r.activity_types.split(",").filter(Boolean) : [],
   }));
 }
 
@@ -980,22 +1103,35 @@ export async function getAllExportData() {
   await requireOwner();
   await ensureLocalSchema();
 
-  const [allCourses, allEquipment, allWorkouts, allIntervals, allExercises, allRaces, allWeights] =
-    await Promise.all([
-      db.select().from(courses),
-      db.select().from(equipment),
-      db.select().from(workouts).orderBy(desc(workouts.workoutDate)),
-      db.select().from(workoutIntervals),
-      db.select().from(workoutExercises),
-      db.select().from(raceResults),
-      db.select().from(bodyWeights).orderBy(desc(bodyWeights.measuredDate)),
-    ]);
+  const [
+    allCourses,
+    allEquipment,
+    allPeople,
+    allWorkoutPeople,
+    allWorkouts,
+    allIntervals,
+    allExercises,
+    allRaces,
+    allWeights,
+  ] = await Promise.all([
+    db.select().from(courses),
+    db.select().from(equipment),
+    db.select().from(people).orderBy(asc(people.name)),
+    db.select().from(workoutPeople),
+    db.select().from(workouts).orderBy(desc(workouts.workoutDate)),
+    db.select().from(workoutIntervals),
+    db.select().from(workoutExercises),
+    db.select().from(raceResults),
+    db.select().from(bodyWeights).orderBy(desc(bodyWeights.measuredDate)),
+  ]);
 
   return {
     exportedAt: new Date().toISOString(),
     counts: {
       courses: allCourses.length,
       equipment: allEquipment.length,
+      people: allPeople.length,
+      workoutPeople: allWorkoutPeople.length,
       workouts: allWorkouts.length,
       intervals: allIntervals.length,
       exercises: allExercises.length,
@@ -1004,6 +1140,8 @@ export async function getAllExportData() {
     },
     courses: allCourses,
     equipment: allEquipment,
+    people: allPeople,
+    workoutPeople: allWorkoutPeople,
     workouts: allWorkouts,
     workoutIntervals: allIntervals,
     workoutExercises: allExercises,

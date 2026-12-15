@@ -39,7 +39,7 @@ export default async function WorkoutDetailPage({
   const detail = await getWorkoutDetail(id);
   if (!detail) notFound();
 
-  const { workout, course, equipment, race, weight, intervals, exercises } = detail;
+  const { workout, course, equipment, race, weight, intervals, exercises, companions } = detail;
 
   return (
     <AppShell owner={owner} activePath="/log">
@@ -182,19 +182,19 @@ export default async function WorkoutDetailPage({
                 </Link>
               </div>
             )}
-            {workout.companions && workout.companions.length > 0 && (
+            {companions.length > 0 && (
               <div className="flex items-start justify-between gap-3">
                 <span className="text-slate-500 inline-flex items-center gap-2 shrink-0">
                   <Users className="h-4 w-4" /> Exercised With
                 </span>
                 <div className="flex flex-wrap justify-end gap-1.5">
-                  {workout.companions.map((person) => (
+                  {companions.map((person) => (
                     <Link
-                      key={person}
-                      href={`/log?companion=${encodeURIComponent(person)}`}
+                      key={person.id}
+                      href={`/log?personId=${person.id}`}
                       className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition"
                     >
-                      {person}
+                      {person.name}
                     </Link>
                   ))}
                 </div>

@@ -22,6 +22,7 @@ export default async function TrainingLogPage({
     search?: string;
     equipmentId?: string;
     courseId?: string;
+    personId?: string;
     companion?: string;
     page?: string;
   }>;
@@ -33,14 +34,33 @@ export default async function TrainingLogPage({
   const search = params.search || "";
   const equipmentId = params.equipmentId || undefined;
   const courseId = params.courseId || undefined;
+  const personId = params.personId || undefined;
   const companion = params.companion || undefined;
   const page = params.page && Number.isFinite(Number(params.page)) ? Number(params.page) : 1;
 
   const [data, years, companionsList] = await Promise.all([
-    getWorkoutsList({ activity, year, search, equipmentId, courseId, companion, page, pageSize: 30 }),
+    getWorkoutsList({
+      activity,
+      year,
+      search,
+      equipmentId,
+      courseId,
+      personId,
+      companion,
+      page,
+      pageSize: 30,
+    }),
     getAvailableYears(),
     getCompanionsList(),
   ]);
+
+  const matchedPerson = personId
+    ? companionsList.find((c) => c.id === personId)
+    : companion
+      ? companionsList.find((c) => c.name.toLowerCase() === companion.trim().toLowerCase())
+      : undefined;
+  const activePersonId = personId ?? matchedPerson?.id;
+  const activePersonLabel = matchedPerson?.name ?? companion;
 
   function buildUrl(overrides: Record<string, string | number | undefined>) {
     const q = new URLSearchParams();
@@ -50,7 +70,8 @@ export default async function TrainingLogPage({
       search: search || undefined,
       equipmentId,
       courseId,
-      companion,
+      personId: activePersonId,
+      companion: activePersonId ? undefined : companion,
       page: "1",
       ...overrides,
     };
@@ -73,10 +94,10 @@ export default async function TrainingLogPage({
               {data.total.toLocaleString()} matching workouts
               {equipmentId ? " · filtered by equipment" : ""}
               {courseId ? " · filtered by course" : ""}
-              {companion ? ` · with ${companion}` : ""}
+              {activePersonLabel ? ` · with ${activePersonLabel}` : ""}
             </p>
           </div>
-          {(equipmentId || courseId || companion || search || year || activity !== "All") && (
+          {(equipmentId || courseId || personId || companion || search || year || activity !== "All") && (
             <Link
               href="/log"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 bg-white rounded-lg px-3 py-1.5 self-start"
@@ -123,13 +144,13 @@ export default async function TrainingLogPage({
 
             {companionsList.length > 0 && (
               <select
-                name="companion"
-                defaultValue={companion ?? ""}
+                name="personId"
+                defaultValue={activePersonId ?? ""}
                 className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:bg-white focus:outline-none"
               >
                 <option value="">All People</option>
                 {companionsList.map((c) => (
-                  <option key={c.name} value={c.name}>
+                  <option key={c.id} value={c.id}>
                     With {c.name} ({c.count})
                   </option>
                 ))}
@@ -227,11 +248,11 @@ export default async function TrainingLogPage({
                             <Users className="h-3 w-3 text-emerald-600 shrink-0" />
                             {w.companions.map((person) => (
                               <Link
-                                key={person}
-                                href={buildUrl({ companion: person, page: 1 })}
+                                key={person.id}
+                                href={buildUrl({ personId: person.id, companion: undefined, page: 1 })}
                                 className="rounded bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-100"
                               >
-                                {person}
+                                {person.name}
                               </Link>
                             ))}
                           </div>
