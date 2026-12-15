@@ -15,13 +15,13 @@ const BASE_LAYERS: Record<
   { url: string; attribution: string; label: string }
 > = {
   dark: {
-    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-    attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
+    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution: "&copy; OpenStreetMap contributors",
     label: "Dark",
   },
   streets: {
-    url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-    attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
+    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution: "&copy; OpenStreetMap contributors",
     label: "Streets",
   },
   satellite: {
@@ -519,7 +519,10 @@ export function PersonalHeatmap({ routes }: { routes: HeatmapRouteItem[] }) {
 
       {/* Full-Width Interactive Map Canvas */}
       <div className="rounded-2xl border border-slate-200 bg-slate-950 shadow-sm overflow-hidden">
-        <div ref={containerRef} className="h-[68vh] min-h-[500px] w-full z-0" />
+        <div
+          ref={containerRef}
+          className={`h-[68vh] min-h-[500px] w-full z-0 ${baseStyle === "dark" ? "stridelog-dark-tiles" : ""}`}
+        />
       </div>
     </div>
   );

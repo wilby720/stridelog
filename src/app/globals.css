@@ -15,3 +15,11 @@ body {
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+.stridelog-dark-tiles .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(92%) saturate(35%);
+}
+
+.stridelog-muted-tiles .leaflet-tile-pane {
+  filter: grayscale(70%) contrast(95%) brightness(103%);
+}

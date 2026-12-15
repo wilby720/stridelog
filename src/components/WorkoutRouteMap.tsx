@@ -23,13 +23,13 @@ const TILE_LAYERS: Record<
   { url: string; attribution: string; label: string }
 > = {
   streets: {
-    url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-    attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
+    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution: "&copy; OpenStreetMap contributors",
     label: "Streets",
   },
   light: {
-    url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-    attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
+    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution: "&copy; OpenStreetMap contributors",
     label: "Minimal",
   },
   satellite: {
@@ -205,7 +205,10 @@ export function WorkoutRouteMap({
       </div>
 
       {/* Interactive Leaflet Map */}
-      <div ref={containerRef} className="h-80 sm:h-96 w-full z-0" />
+      <div
+        ref={containerRef}
+        className={`h-80 sm:h-96 w-full z-0 ${tileStyle === "light" ? "stridelog-muted-tiles" : ""}`}
+      />
 
       {/* Elevation Profile */}
       {elevations && elevations.length >= 2 && elevStats && (
