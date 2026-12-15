@@ -10,6 +10,7 @@ import {
   workoutExercises,
   workoutIntervals,
   workoutPeople,
+  workoutRoutes,
   workouts,
 } from "@/db/schema";
 import { requireOwner } from "@/lib/require-owner";
@@ -850,12 +851,65 @@ export async function getWorkoutDetail(id: string) {
     .where(eq(workoutPeople.workoutId, id))
     .orderBy(asc(people.name));
 
+  const [route] = await db
+    .select()
+    .from(workoutRoutes)
+    .where(eq(workoutRoutes.workoutId, id))
+    .limit(1);
+
   return {
     ...row,
     intervals,
     exercises,
     companions,
+    route: route ?? null,
   };
+}
+
+export interface HeatmapRouteItem {
+  workoutId: string;
+  workoutDate: string;
+  activityType: string;
+  distanceM: number | null;
+  durationSec: number | null;
+  courseName: string | null;
+  polyline: string;
+  elevationGainFt: number | null;
+  startLat: number;
+  startLng: number;
+  minLat: number;
+  maxLat: number;
+  minLng: number;
+  maxLng: number;
+}
+
+export async function getHeatmapRoutes(): Promise<HeatmapRouteItem[]> {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const rows = await db
+    .select({
+      workoutId: workoutRoutes.workoutId,
+      workoutDate: workouts.workoutDate,
+      activityType: workouts.activityType,
+      distanceM: workouts.distanceM,
+      durationSec: workouts.durationSec,
+      courseName: courses.name,
+      polyline: workoutRoutes.polyline,
+      elevationGainFt: workoutRoutes.elevationGainFt,
+      startLat: workoutRoutes.startLat,
+      startLng: workoutRoutes.startLng,
+      minLat: workoutRoutes.minLat,
+      maxLat: workoutRoutes.maxLat,
+      minLng: workoutRoutes.minLng,
+      maxLng: workoutRoutes.maxLng,
+    })
+    .from(workoutRoutes)
+    .innerJoin(workouts, eq(workouts.id, workoutRoutes.workoutId))
+    .leftJoin(courses, eq(courses.id, workouts.courseId))
+    .orderBy(desc(workouts.workoutDate));
+
+  return rows;
 }
 
 export async function getEquipmentList() {

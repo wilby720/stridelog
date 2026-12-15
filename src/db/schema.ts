@@ -19,6 +19,13 @@ export interface CourseRouteGeoJson {
   elevations: Array<{ offset: number; alt: number }>;
 }
 
+export interface ElevationSample {
+  /** Cumulative distance in miles */
+  d: number;
+  /** Elevation in feet */
+  e: number;
+}
+
 export const courses = pgTable(
   "courses",
   {
@@ -187,6 +194,27 @@ export const workoutPeople = pgTable(
   ]
 );
 
+export const workoutRoutes = pgTable(
+  "workout_routes",
+  {
+    workoutId: uuid("workout_id")
+      .primaryKey()
+      .references(() => workouts.id, { onDelete: "cascade" }),
+    polyline: text("polyline").notNull(),
+    elevations: jsonb("elevations").$type<ElevationSample[] | null>(),
+    elevationGainFt: doublePrecision("elevation_gain_ft"),
+    minLat: doublePrecision("min_lat").notNull(),
+    maxLat: doublePrecision("max_lat").notNull(),
+    minLng: doublePrecision("min_lng").notNull(),
+    maxLng: doublePrecision("max_lng").notNull(),
+    startLat: doublePrecision("start_lat").notNull(),
+    startLng: doublePrecision("start_lng").notNull(),
+    pointCount: integer("point_count").notNull(),
+    source: text("source"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  }
+);
+
 export const dailyHealthMetrics = pgTable("daily_health_metrics", {
   metricDate: date("metric_date").primaryKey(),
   vo2Max: doublePrecision("vo2_max"),
@@ -224,5 +252,6 @@ export type RaceResult = typeof raceResults.$inferSelect;
 export type BodyWeight = typeof bodyWeights.$inferSelect;
 export type Person = typeof people.$inferSelect;
 export type WorkoutPerson = typeof workoutPeople.$inferSelect;
+export type WorkoutRoute = typeof workoutRoutes.$inferSelect;
 export type DailyHealthMetric = typeof dailyHealthMetrics.$inferSelect;
 export type StravaConnection = typeof stravaConnections.$inferSelect;

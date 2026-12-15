@@ -129,6 +129,22 @@ CREATE TABLE IF NOT EXISTS body_weights (
 );
 CREATE INDEX IF NOT EXISTS body_weights_date_idx ON body_weights (measured_date);
 
+CREATE TABLE IF NOT EXISTS workout_routes (
+  workout_id UUID PRIMARY KEY REFERENCES workouts(id) ON DELETE CASCADE,
+  polyline TEXT NOT NULL,
+  elevations JSONB,
+  elevation_gain_ft DOUBLE PRECISION,
+  min_lat DOUBLE PRECISION NOT NULL,
+  max_lat DOUBLE PRECISION NOT NULL,
+  min_lng DOUBLE PRECISION NOT NULL,
+  max_lng DOUBLE PRECISION NOT NULL,
+  start_lat DOUBLE PRECISION NOT NULL,
+  start_lng DOUBLE PRECISION NOT NULL,
+  point_count INTEGER NOT NULL,
+  source TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS daily_health_metrics (
   metric_date DATE PRIMARY KEY,
   vo2_max DOUBLE PRECISION,

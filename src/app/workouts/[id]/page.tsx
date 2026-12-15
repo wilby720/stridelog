@@ -20,6 +20,7 @@ import { requireOwner } from "@/lib/require-owner";
 import { getWorkoutDetail } from "@/lib/queries";
 import { deleteWorkoutAction } from "@/app/actions";
 import { AppShell } from "@/components/AppShell";
+import { WorkoutRouteMap } from "@/components/WorkoutRouteMap";
 import {
   ACTIVITY_BADGE_STYLES,
   formatDistance,
@@ -39,7 +40,7 @@ export default async function WorkoutDetailPage({
   const detail = await getWorkoutDetail(id);
   if (!detail) notFound();
 
-  const { workout, course, equipment, race, weight, intervals, exercises, companions } = detail;
+  const { workout, course, equipment, race, weight, intervals, exercises, companions, route } = detail;
 
   return (
     <AppShell owner={owner} activePath="/log">
@@ -149,6 +150,16 @@ export default async function WorkoutDetailPage({
             )}
           </div>
         </div>
+
+        {/* GPS Route Map & Elevation Profile */}
+        {route && (
+          <WorkoutRouteMap
+            polyline={route.polyline}
+            elevations={route.elevations}
+            elevationGainFt={route.elevationGainFt}
+            activityType={workout.activityType}
+          />
+        )}
 
         {/* Metadata Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

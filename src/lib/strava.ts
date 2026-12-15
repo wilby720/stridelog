@@ -4,9 +4,11 @@ import {
   equipment,
   stravaConnections,
   workoutIntervals,
+  workoutRoutes,
   workouts,
   type StravaConnection,
 } from "@/db/schema";
+import { decodePolyline, getPolylineBounds } from "@/lib/polyline";
 import { MILE_METERS, YARD_METERS } from "@/lib/units";
 
 const STRAVA_API_BASE = "https://www.strava.com/api/v3";
@@ -29,6 +31,12 @@ export interface StravaActivityApi {
   gear_id?: string | null;
   gear?: { id?: string; name?: string } | null;
   perceived_exertion?: number | null;
+  total_elevation_gain?: number | null; // meters
+  map?: {
+    id?: string;
+    polyline?: string | null;
+    summary_polyline?: string | null;
+  } | null;
 }
 
 export interface StravaLapApi {
@@ -409,6 +417,7 @@ export async function upsertStravaActivity(
     if (laps.length > 0) {
       await replaceWorkoutLaps(workoutId, activityType, laps);
     }
+    await upsertStravaWorkoutRoute(workoutId, activity);
     return "updated";
   }
 
@@ -465,8 +474,59 @@ export async function upsertStravaActivity(
   if (laps.length > 1) {
     await replaceWorkoutLaps(inserted.id, activityType, laps);
   }
+  await upsertStravaWorkoutRoute(inserted.id, activity);
 
   return "imported";
+}
+
+async function upsertStravaWorkoutRoute(
+  workoutId: string,
+  activity: StravaActivityApi
+) {
+  const poly =
+    activity.map?.polyline?.trim() ||
+    activity.map?.summary_polyline?.trim() ||
+    null;
+  if (!poly) return;
+  const pts = decodePolyline(poly);
+  const bounds = getPolylineBounds(pts);
+  if (!bounds || bounds.pointCount < 2) return;
+
+  const elevationGainFt =
+    typeof activity.total_elevation_gain === "number" &&
+    activity.total_elevation_gain >= 0
+      ? Math.round(activity.total_elevation_gain * 3.280839895 * 10) / 10
+      : null;
+
+  await db
+    .insert(workoutRoutes)
+    .values({
+      workoutId,
+      polyline: poly,
+      elevationGainFt,
+      minLat: bounds.minLat,
+      maxLat: bounds.maxLat,
+      minLng: bounds.minLng,
+      maxLng: bounds.maxLng,
+      startLat: bounds.startLat,
+      startLng: bounds.startLng,
+      pointCount: bounds.pointCount,
+      source: "strava_api",
+    })
+    .onConflictDoUpdate({
+      target: workoutRoutes.workoutId,
+      set: {
+        polyline: poly,
+        elevationGainFt: sql`COALESCE(${elevationGainFt}, ${workoutRoutes.elevationGainFt})`,
+        minLat: bounds.minLat,
+        maxLat: bounds.maxLat,
+        minLng: bounds.minLng,
+        maxLng: bounds.maxLng,
+        startLat: bounds.startLat,
+        startLng: bounds.startLng,
+        pointCount: bounds.pointCount,
+      },
+    });
 }
 
 async function replaceWorkoutLaps(
