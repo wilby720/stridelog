@@ -1,6 +1,7 @@
 import Link from "next/link";
 import {
   Activity,
+  BarChart3,
   CalendarDays,
   Footprints,
   ListFilter,
@@ -19,6 +20,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: Activity },
   { href: "/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/log", label: "Training Log", icon: ListFilter },
+  { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/equipment", label: "Gear & Shoes", icon: Footprints },
   { href: "/courses", label: "Courses & Races", icon: MapPin },
   { href: "/people", label: "People", icon: Users },
