@@ -29,6 +29,47 @@ export type GroupByOption =
 export type MetricOption = "miles" | "hours" | "workouts" | "pace" | "hr";
 
 export type TrendsWindow = "12m" | "24m" | "all";
+export type HealthWindow = "90d" | "12m" | "24m" | "all";
+
+export interface HealthTrendBucket {
+  key: string;
+  label: string;
+  vo2Max: number | null;
+  restingHr: number | null;
+  hrvSdnnMs: number | null;
+  sleepHours: number | null;
+  hrRecovery1Min: number | null;
+  wristTempF: number | null;
+  steps: number | null;
+  activeEnergyKcal: number | null;
+  runMiles: number;
+}
+
+export interface HealthTrendsResult {
+  window: HealthWindow;
+  granularity: "week" | "month";
+  totalDays: number;
+  dateRange: [string | null, string | null];
+  latest: {
+    vo2Max: { value: number; date: string } | null;
+    restingHr: { value: number; date: string } | null;
+    hrvSdnnMs: { value: number; date: string } | null;
+    sleepHours: { value: number; date: string } | null;
+    hrRecovery1Min: { value: number; date: string } | null;
+    steps: { value: number; date: string } | null;
+  };
+  recent30d: {
+    vo2Max: number | null;
+    restingHr: number | null;
+    hrvSdnnMs: number | null;
+    sleepHours: number | null;
+    hrRecovery1Min: number | null;
+    steps: number | null;
+    activeEnergyKcal: number | null;
+  };
+  peakVo2Max: { value: number; date: string } | null;
+  buckets: HealthTrendBucket[];
+}
 
 export interface ReportFilterInput {
   preset?: string;
@@ -1260,5 +1301,223 @@ export async function getTrainingTrendsData(params: {
     heatmap,
     dayOfWeek,
     subtypes,
+  };
+}
+
+export async function getHealthTrendsData(
+  rawWindow?: string
+): Promise<HealthTrendsResult> {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const window: HealthWindow =
+    rawWindow === "90d" || rawWindow === "24m" || rawWindow === "all"
+      ? rawWindow
+      : "12m";
+  const granularity: "week" | "month" =
+    window === "90d" || window === "12m" ? "week" : "month";
+
+  const today = getLocalTodayChicago();
+  const startDate =
+    window === "90d"
+      ? addDaysIso(today, -89)
+      : window === "12m"
+        ? addDaysIso(today, -365)
+        : window === "24m"
+          ? addDaysIso(today, -730)
+          : null;
+  const recent30Start = addDaysIso(today, -29);
+
+  const [metaRes, recentRes, latestRes, peakVo2Res] = await Promise.all([
+    db.execute<{ cnt: number; min_d: string | null; max_d: string | null }>(sql`
+      SELECT
+        COUNT(*)::int AS cnt,
+        MIN(metric_date)::text AS min_d,
+        MAX(metric_date)::text AS max_d
+      FROM daily_health_metrics
+    `),
+    db.execute<{
+      vo2: number | null;
+      rhr: number | null;
+      hrv: number | null;
+      slp: number | null;
+      hrr: number | null;
+      stp: number | null;
+      ae: number | null;
+    }>(sql`
+      SELECT
+        AVG(vo2_max) AS vo2,
+        AVG(resting_hr) AS rhr,
+        AVG(hrv_sdnn_ms) AS hrv,
+        AVG(sleep_hours) AS slp,
+        AVG(hr_recovery_1min) AS hrr,
+        AVG(steps) AS stp,
+        AVG(active_energy_kcal) AS ae
+      FROM daily_health_metrics
+      WHERE metric_date >= ${recent30Start}::date
+    `),
+    db.execute<{
+      vo2_val: number | null;
+      vo2_dt: string | null;
+      rhr_val: number | null;
+      rhr_dt: string | null;
+      hrv_val: number | null;
+      hrv_dt: string | null;
+      slp_val: number | null;
+      slp_dt: string | null;
+      hrr_val: number | null;
+      hrr_dt: string | null;
+      stp_val: number | null;
+      stp_dt: string | null;
+    }>(sql`
+      SELECT
+        (SELECT vo2_max FROM daily_health_metrics WHERE vo2_max IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS vo2_val,
+        (SELECT metric_date::text FROM daily_health_metrics WHERE vo2_max IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS vo2_dt,
+        (SELECT resting_hr FROM daily_health_metrics WHERE resting_hr IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS rhr_val,
+        (SELECT metric_date::text FROM daily_health_metrics WHERE resting_hr IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS rhr_dt,
+        (SELECT hrv_sdnn_ms FROM daily_health_metrics WHERE hrv_sdnn_ms IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS hrv_val,
+        (SELECT metric_date::text FROM daily_health_metrics WHERE hrv_sdnn_ms IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS hrv_dt,
+        (SELECT sleep_hours FROM daily_health_metrics WHERE sleep_hours IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS slp_val,
+        (SELECT metric_date::text FROM daily_health_metrics WHERE sleep_hours IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS slp_dt,
+        (SELECT hr_recovery_1min FROM daily_health_metrics WHERE hr_recovery_1min IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS hrr_val,
+        (SELECT metric_date::text FROM daily_health_metrics WHERE hr_recovery_1min IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS hrr_dt,
+        (SELECT steps FROM daily_health_metrics WHERE steps IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS stp_val,
+        (SELECT metric_date::text FROM daily_health_metrics WHERE steps IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS stp_dt
+    `),
+    db.execute<{ val: number; dt: string }>(sql`
+      SELECT vo2_max AS val, metric_date::text AS dt
+      FROM daily_health_metrics
+      WHERE vo2_max IS NOT NULL
+      ORDER BY vo2_max DESC, metric_date DESC
+      LIMIT 1
+    `),
+  ]);
+
+  const bucketExprHealth =
+    granularity === "week"
+      ? sql`(metric_date - (EXTRACT(ISODOW FROM metric_date)::int - 1))::date::text`
+      : sql`to_char(metric_date, 'YYYY-MM')`;
+
+  const bucketExprWorkouts =
+    granularity === "week"
+      ? sql`(workout_date - (EXTRACT(ISODOW FROM workout_date)::int - 1))::date::text`
+      : sql`to_char(workout_date, 'YYYY-MM')`;
+
+  const healthWhere = startDate ? sql`metric_date >= ${startDate}::date` : sql`TRUE`;
+  const runWhere = startDate
+    ? sql`activity_type = 'Run' AND workout_date >= ${startDate}::date`
+    : sql`activity_type = 'Run'`;
+
+  const [healthBucketsRes, runBucketsRes] = await Promise.all([
+    db.execute<{
+      bkey: string;
+      vo2: number | null;
+      rhr: number | null;
+      hrv: number | null;
+      slp: number | null;
+      hrr: number | null;
+      wt: number | null;
+      stp: number | null;
+      ae: number | null;
+    }>(sql`
+      SELECT
+        ${bucketExprHealth} AS bkey,
+        AVG(vo2_max) AS vo2,
+        AVG(resting_hr) AS rhr,
+        AVG(hrv_sdnn_ms) AS hrv,
+        AVG(sleep_hours) AS slp,
+        AVG(hr_recovery_1min) AS hrr,
+        AVG(wrist_temp_f) AS wt,
+        AVG(steps) AS stp,
+        AVG(active_energy_kcal) AS ae
+      FROM daily_health_metrics
+      WHERE ${healthWhere}
+      GROUP BY 1
+      ORDER BY 1 ASC
+    `),
+    db.execute<{ bkey: string; dist_m: number }>(sql`
+      SELECT
+        ${bucketExprWorkouts} AS bkey,
+        COALESCE(SUM(distance_m), 0) AS dist_m
+      FROM workouts
+      WHERE ${runWhere}
+      GROUP BY 1
+    `),
+  ]);
+
+  const runByKey = new Map(
+    runBucketsRes.rows.map((r) => [
+      r.bkey,
+      Math.round((Number(r.dist_m) / MILE_METERS) * 10) / 10,
+    ])
+  );
+
+  const buckets: HealthTrendBucket[] = healthBucketsRes.rows.map((r) => ({
+    key: r.bkey,
+    label:
+      granularity === "week"
+        ? r.bkey.slice(5) // MM-DD (Mon)
+        : formatMonthLabel(r.bkey),
+    vo2Max: r.vo2 != null ? Math.round(Number(r.vo2) * 10) / 10 : null,
+    restingHr: r.rhr != null ? Math.round(Number(r.rhr) * 10) / 10 : null,
+    hrvSdnnMs: r.hrv != null ? Math.round(Number(r.hrv) * 10) / 10 : null,
+    sleepHours: r.slp != null ? Math.round(Number(r.slp) * 100) / 100 : null,
+    hrRecovery1Min: r.hrr != null ? Math.round(Number(r.hrr) * 10) / 10 : null,
+    wristTempF: r.wt != null ? Math.round(Number(r.wt) * 100) / 100 : null,
+    steps: r.stp != null ? Math.round(Number(r.stp)) : null,
+    activeEnergyKcal: r.ae != null ? Math.round(Number(r.ae)) : null,
+    runMiles: runByKey.get(r.bkey) ?? 0,
+  }));
+
+  const m = metaRes.rows[0];
+  const r30 = recentRes.rows[0];
+  const l = latestRes.rows[0];
+  const pk = peakVo2Res.rows[0];
+
+  return {
+    window,
+    granularity,
+    totalDays: Number(m?.cnt ?? 0),
+    dateRange: [m?.min_d ?? null, m?.max_d ?? null],
+    latest: {
+      vo2Max:
+        l?.vo2_val != null && l?.vo2_dt
+          ? { value: Math.round(Number(l.vo2_val) * 10) / 10, date: l.vo2_dt }
+          : null,
+      restingHr:
+        l?.rhr_val != null && l?.rhr_dt
+          ? { value: Math.round(Number(l.rhr_val)), date: l.rhr_dt }
+          : null,
+      hrvSdnnMs:
+        l?.hrv_val != null && l?.hrv_dt
+          ? { value: Math.round(Number(l.hrv_val) * 10) / 10, date: l.hrv_dt }
+          : null,
+      sleepHours:
+        l?.slp_val != null && l?.slp_dt
+          ? { value: Math.round(Number(l.slp_val) * 100) / 100, date: l.slp_dt }
+          : null,
+      hrRecovery1Min:
+        l?.hrr_val != null && l?.hrr_dt
+          ? { value: Math.round(Number(l.hrr_val)), date: l.hrr_dt }
+          : null,
+      steps:
+        l?.stp_val != null && l?.stp_dt
+          ? { value: Math.round(Number(l.stp_val)), date: l.stp_dt }
+          : null,
+    },
+    recent30d: {
+      vo2Max: r30?.vo2 != null ? Math.round(Number(r30.vo2) * 10) / 10 : null,
+      restingHr: r30?.rhr != null ? Math.round(Number(r30.rhr) * 10) / 10 : null,
+      hrvSdnnMs: r30?.hrv != null ? Math.round(Number(r30.hrv) * 10) / 10 : null,
+      sleepHours: r30?.slp != null ? Math.round(Number(r30.slp) * 100) / 100 : null,
+      hrRecovery1Min: r30?.hrr != null ? Math.round(Number(r30.hrr) * 10) / 10 : null,
+      steps: r30?.stp != null ? Math.round(Number(r30.stp)) : null,
+      activeEnergyKcal: r30?.ae != null ? Math.round(Number(r30.ae)) : null,
+    },
+    peakVo2Max:
+      pk?.val != null && pk?.dt
+        ? { value: Math.round(Number(pk.val) * 10) / 10, date: pk.dt }
+        : null,
+    buckets,
   };
 }

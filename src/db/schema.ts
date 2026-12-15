@@ -187,6 +187,21 @@ export const workoutPeople = pgTable(
   ]
 );
 
+export const dailyHealthMetrics = pgTable("daily_health_metrics", {
+  metricDate: date("metric_date").primaryKey(),
+  vo2Max: doublePrecision("vo2_max"),
+  restingHr: integer("resting_hr"),
+  hrvSdnnMs: doublePrecision("hrv_sdnn_ms"),
+  sleepHours: doublePrecision("sleep_hours"),
+  hrRecovery1Min: integer("hr_recovery_1min"),
+  wristTempF: doublePrecision("wrist_temp_f"),
+  steps: integer("steps"),
+  activeEnergyKcal: integer("active_energy_kcal"),
+  exerciseMinutes: integer("exercise_minutes"),
+  sourceChannel: text("source_channel").default("apple_health"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const stravaConnections = pgTable("strava_connections", {
   athleteId: text("athlete_id").primaryKey(),
   athleteName: text("athlete_name"),
@@ -209,4 +224,5 @@ export type RaceResult = typeof raceResults.$inferSelect;
 export type BodyWeight = typeof bodyWeights.$inferSelect;
 export type Person = typeof people.$inferSelect;
 export type WorkoutPerson = typeof workoutPeople.$inferSelect;
+export type DailyHealthMetric = typeof dailyHealthMetrics.$inferSelect;
 export type StravaConnection = typeof stravaConnections.$inferSelect;

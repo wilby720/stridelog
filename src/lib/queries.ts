@@ -3,6 +3,7 @@ import { db, ensureLocalSchema } from "@/db";
 import {
   bodyWeights,
   courses,
+  dailyHealthMetrics,
   equipment,
   people,
   raceResults,
@@ -1124,6 +1125,7 @@ export async function getAllExportData() {
     allExercises,
     allRaces,
     allWeights,
+    allHealthMetrics,
   ] = await Promise.all([
     db.select().from(courses),
     db.select().from(equipment),
@@ -1134,6 +1136,7 @@ export async function getAllExportData() {
     db.select().from(workoutExercises),
     db.select().from(raceResults),
     db.select().from(bodyWeights).orderBy(desc(bodyWeights.measuredDate)),
+    db.select().from(dailyHealthMetrics).orderBy(desc(dailyHealthMetrics.metricDate)),
   ]);
 
   return {
@@ -1148,6 +1151,7 @@ export async function getAllExportData() {
       exercises: allExercises.length,
       raceResults: allRaces.length,
       bodyWeights: allWeights.length,
+      dailyHealthMetrics: allHealthMetrics.length,
     },
     courses: allCourses,
     equipment: allEquipment,
@@ -1158,5 +1162,6 @@ export async function getAllExportData() {
     workoutExercises: allExercises,
     raceResults: allRaces,
     bodyWeights: allWeights,
+    dailyHealthMetrics: allHealthMetrics,
   };
 }

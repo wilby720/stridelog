@@ -129,6 +129,21 @@ CREATE TABLE IF NOT EXISTS body_weights (
 );
 CREATE INDEX IF NOT EXISTS body_weights_date_idx ON body_weights (measured_date);
 
+CREATE TABLE IF NOT EXISTS daily_health_metrics (
+  metric_date DATE PRIMARY KEY,
+  vo2_max DOUBLE PRECISION,
+  resting_hr INTEGER,
+  hrv_sdnn_ms DOUBLE PRECISION,
+  sleep_hours DOUBLE PRECISION,
+  hr_recovery_1min INTEGER,
+  wrist_temp_f DOUBLE PRECISION,
+  steps INTEGER,
+  active_energy_kcal INTEGER,
+  exercise_minutes INTEGER,
+  source_channel TEXT DEFAULT 'apple_health',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS strava_connections (
   athlete_id TEXT PRIMARY KEY,
   athlete_name TEXT,
