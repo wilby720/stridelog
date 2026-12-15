@@ -38,6 +38,18 @@ export interface PersonSummary {
   activityTypes: string[];
 }
 
+export interface CourseSummary {
+  id: string;
+  name: string;
+  surface: string | null;
+  defaultDistanceM: number | null;
+  hasGps: boolean;
+  workoutCount: number;
+  lastUsed: string | null;
+  avgDistM: number | null;
+  bestDurationSec: number | null;
+}
+
 export interface DashboardSummary {
   selectedYear: number;
   availableYears: number[];
@@ -913,7 +925,7 @@ export async function getEquipmentList() {
   });
 }
 
-export async function getCoursesList(search?: string) {
+export async function getCoursesList(search?: string): Promise<CourseSummary[]> {
   await requireOwner();
   await ensureLocalSchema();
 
@@ -943,8 +955,7 @@ export async function getCoursesList(search?: string) {
     LEFT JOIN workouts w ON w.course_id = c.id
     WHERE (${pattern}::text IS NULL OR c.name ILIKE ${pattern})
     GROUP BY c.id
-    ORDER BY workout_count DESC, c.name ASC
-    LIMIT 200
+    ORDER BY workout_count DESC, lower(c.name) ASC
   `);
 
   return res.rows.map((r) => ({

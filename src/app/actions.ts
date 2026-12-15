@@ -528,3 +528,119 @@ export async function deletePersonAction(id: string) {
   revalidatePath("/log");
   revalidatePath("/workouts/new");
 }
+
+const coursePayloadSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().min(1, "Course name is required"),
+  surface: z.string().optional().default(""),
+});
+
+export type CoursePayload = z.infer<typeof coursePayloadSchema>;
+
+export async function saveCourseAction(raw: CoursePayload) {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const data = coursePayloadSchema.parse(raw);
+  const cleanedName = data.name.replace(/\s+/g, " ").trim();
+  if (!cleanedName) {
+    throw new Error("Course name is required.");
+  }
+  const surface = data.surface.trim() || null;
+
+  const duplicateCheck = data.id
+    ? sql`lower(btrim(${courses.name})) = lower(${cleanedName}) AND ${courses.id} <> ${data.id}::uuid`
+    : sql`lower(btrim(${courses.name})) = lower(${cleanedName})`;
+
+  const existing = await db
+    .select({ id: courses.id, name: courses.name })
+    .from(courses)
+    .where(duplicateCheck)
+    .limit(1);
+
+  if (existing.length > 0) {
+    throw new Error(
+      `A course named "${existing[0].name}" already exists. Use Merge if you want to combine them.`
+    );
+  }
+
+  if (data.id) {
+    await db
+      .update(courses)
+      .set({ name: cleanedName, surface })
+      .where(eq(courses.id, data.id));
+  } else {
+    await db.insert(courses).values({
+      name: cleanedName,
+      surface,
+    });
+  }
+
+  revalidatePath("/courses");
+  revalidatePath("/log");
+  revalidatePath("/calendar");
+  revalidatePath("/");
+  revalidatePath("/workouts/new");
+}
+
+export async function mergeCoursesAction(raw: { sourceId: string; targetId: string }) {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const { sourceId, targetId } = z
+    .object({
+      sourceId: z.string().uuid(),
+      targetId: z.string().uuid(),
+    })
+    .parse(raw);
+
+  if (sourceId === targetId) {
+    throw new Error("Choose two different courses to merge.");
+  }
+
+  const [source] = await db.select().from(courses).where(eq(courses.id, sourceId)).limit(1);
+  const [target] = await db.select().from(courses).where(eq(courses.id, targetId)).limit(1);
+  if (!source || !target) {
+    throw new Error("One of the selected courses could not be found.");
+  }
+
+  // Reassign all workouts from source to target
+  await db
+    .update(workouts)
+    .set({ courseId: targetId, updatedAt: new Date() })
+    .where(eq(workouts.courseId, sourceId));
+
+  // Preserve metadata on target if target is missing it
+  const patch: Partial<typeof courses.$inferInsert> = {};
+  if (!target.routeGeojson && source.routeGeojson) patch.routeGeojson = source.routeGeojson;
+  if (!target.surface && source.surface) patch.surface = source.surface;
+  if (target.defaultDistanceM == null && source.defaultDistanceM != null) {
+    patch.defaultDistanceM = source.defaultDistanceM;
+  }
+  if (Object.keys(patch).length > 0) {
+    await db.update(courses).set(patch).where(eq(courses.id, targetId));
+  }
+
+  // Delete now-empty source course
+  await db.delete(courses).where(eq(courses.id, sourceId));
+
+  revalidatePath("/courses");
+  revalidatePath("/log");
+  revalidatePath("/calendar");
+  revalidatePath("/");
+  revalidatePath("/workouts/new");
+}
+
+export async function deleteCourseAction(id: string) {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const validId = z.string().uuid().parse(id);
+  await db.delete(courses).where(eq(courses.id, validId));
+
+  revalidatePath("/courses");
+  revalidatePath("/log");
+  revalidatePath("/calendar");
+  revalidatePath("/");
+  revalidatePath("/workouts/new");
+}
