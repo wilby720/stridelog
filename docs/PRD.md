@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Product Name** | StrideLog — Personal Exercise Archive |
-| **Version** | 1.1.0 |
+| **Version** | 1.2.0 |
 | **Document Status** | Baseline / Production Specification |
 | **Target Deployment** | Vercel (Hobby / Free Tier) + Neon Serverless PostgreSQL (Free Tier) |
 | **Default Timezone** | Central Time (`America/Chicago`, configurable via `APP_TIMEZONE`) |
@@ -17,7 +17,7 @@
 
 ### Core Product Principles
 1. **Complete Data Ownership:** Every workout, split, shoe, course, race placement, body weight, GPS polyline, and health metric resides in standard PostgreSQL and is downloadable at any time as JSON or CSV.
-2. **Privacy by Default:** Strictly locked to a single verified Google account via OAuth 2.0 allowlisting and optional immutable Google Subject (`sub`) pinning, with search-engine indexing disabled globally.
+2. **Privacy by Default & Scoped Sharing:** Owned by a single verified Google account (`ALLOWED_GOOGLE_EMAIL` + optional `ALLOWED_GOOGLE_SUB` pinning) with optional invite-only read-only viewer accounts (`invited_users`). Viewers are strictly blocked from mutations, settings, exports, Body Weight, and Apple Health telemetry, and search-engine indexing is disabled globally.
 3. **Zero-Cost Cloud Operation:** Architected to stay comfortably within Vercel and Neon Free Tier limits (HTTP-only stateless queries with atomic batch writes so Neon compute scales to zero cleanly when idle).
 4. **Preserve Human Curation:** Automated Strava ingestion enriches the log with new sessions and telemetry while preserving manual edits (subtypes, notes, perceived effort, gear assignments, and custom splits).
 
@@ -25,12 +25,15 @@
 
 ## 2. Target Audience & User Personas
 
-StrideLog is intentionally designed for a **single primary persona** (multi-tenancy is explicitly out of scope):
+StrideLog serves two clearly separated roles (self-signup and multi-tenant logs remain out of scope):
 
 - **Primary Persona — The Data-Conscious Endurance Athlete (Owner):**
   - Logs running, cycling, swimming, walking, strength, HIIT, stair-stepper, and elliptical sessions alongside body weight and Apple Health recovery signals.
   - Tracks shoe wear toward retirement thresholds (450 miles), compares season-over-season mileage, analyzes pace-to-heart-rate aerobic efficiency, and wants to preserve a multi-decade RunningAhead archive without ads, subscriptions, or platform shutdown risk.
   - Expects automatic sync from Strava immediately after finishing a workout, with full manual editing control afterward.
+- **Secondary Persona — Invited Read-Only Viewer (Coach / Partner / Friend):**
+  - Signs in with an invited Google account via a shared sign-in link and browses training volume, calendar, workouts, routes, gear, courses, people, and Report Builder / Training Trends in read-only mode.
+  - Never sees private health/weight telemetry (Body Weight, Apple Health tab), never has access to CSV/JSON exports, and cannot create, edit, or delete data.
 
 ---
 
@@ -54,7 +57,7 @@ flowchart TB
     end
 
     subgraph Vercel["Vercel Serverless Hosting (Next.js 15)"]
-        MW["Edge / App Middleware\n(Auth.js JWT Check + Owner Allowlist)"]
+        MW["Edge Middleware (auth.config.ts)\n(JWT Role Check + Owner-Only Path Gate)"]
         RSC["Server Components & Pages\n(/, /calendar, /log, /reports,\n/map, /equipment, /courses,\n/people, /settings, /workouts)"]
         Actions["Server Actions (actions.ts)\n(Zod Validation + Atomic Writes)"]
         ExportAPI["Export Route Handlers\n(/api/export, /api/reports/export)"]
@@ -94,7 +97,7 @@ flowchart TB
 ```
 
 ### Key Architectural Decisions
-- **Defense-in-Depth Authorization:** `src/middleware.ts` blocks unauthenticated requests at the edge, while every Server Component, Server Action, and private API route independently invokes `requireOwner()` / `requireOwnerApi()` before touching personal data.
+- **Defense-in-Depth RBAC & Edge/Node Auth Split:** Edge middleware (`src/middleware.ts` + `src/auth.config.ts`) verifies JWT role (`owner` | `viewer`) and blocks viewers from owner-only paths (`/settings`, `/workouts/new`, `/workouts/*/edit`, `/api/export`, `/api/reports/export`, `/api/strava/*`) with zero DB calls. Node-side `src/auth.ts` verifies `invited_users` and pins `google_sub` on first sign-in, while request-memoized (`React.cache`) guards (`requireViewer()`, `requireOwner()`, `requireOwnerAction()`) enforce instant DB-backed revocation and strip private fields before rendering.
 - **Stateless HTTP + Atomic Batches on Neon:** Production queries use `@neondatabase/serverless` over HTTP with `runAtomicBatch()` wrapping multi-table mutations in a single PostgreSQL `BEGIN…COMMIT` batch request. This avoids persistent WebSocket/TCP pools that prevent Neon Free Tier from scaling to zero while still guaranteeing full transactional atomicity.
 - **Timezone Consistency:** All server-side date boundaries ("today", YTD cutoffs, rolling 7d/30d windows, Mon–Sun calendar weeks, and default form dates) resolve through `src/lib/dates.ts` using `APP_TIMEZONE` (`America/Chicago`), eliminating UTC midnight drift for evening workouts.
 
@@ -105,10 +108,10 @@ flowchart TB
 ### 4.1 Authentication & Access Control
 | ID | Requirement | Implementation Notes |
 | :--- | :--- | :--- |
-| **AUTH-1** | Owner-only sign-in via Google OAuth 2.0. | Verified email must match `ALLOWED_GOOGLE_EMAIL`; optional immutable `ALLOWED_GOOGLE_SUB` pinning enforced in both `signIn` callback and active session checks. |
-| **AUTH-2** | Safe local development bypass. | `DEV_BYPASS_AUTH="true"` is strictly ignored unless `NODE_ENV === "development"` **and** `AUTH_GOOGLE_ID` is unset. |
-| **AUTH-3** | Safe post-login redirects. | `callbackUrl` on `/signin` is restricted to same-origin relative paths (`^\/(?!\/)`). |
-| **AUTH-4** | Non-discoverability & HTTP hardening. | `robots.ts` disallows all crawlers; `next.config.ts` enforces `X-Robots-Tag: noindex, nofollow, noarchive`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, HSTS, and CSP. |
+| **AUTH-1** | Owner + invited viewer Google OAuth 2.0. | Owner email must match `ALLOWED_GOOGLE_EMAIL` (+ optional `ALLOWED_GOOGLE_SUB`). Invited viewers must match an active/invited row in `invited_users`, with their immutable `google_sub` pinned on first sign-in. |
+| **AUTH-2** | Safe local development bypass. | `DEV_BYPASS_AUTH="true"` is strictly ignored unless `NODE_ENV === "development"` **and** `AUTH_GOOGLE_ID` is unset. Optional `DEV_VIEW_AS="viewer"` previews read-only mode locally. |
+| **AUTH-3** | Role separation & viewer privacy. | Viewers cannot access `/settings`, workout create/edit routes, Server Actions, `/api/export`, `/api/reports/export`, `/api/strava/*`, Body Weight data, or the `/reports?tab=health` Apple Health tab. Revoking a viewer in `/settings` blocks them on their very next request. |
+| **AUTH-4** | Safe post-login redirects & HTTP hardening. | `callbackUrl` on `/signin` is restricted to same-origin relative paths (`^\/(?!\/)`). `robots.ts` disallows all crawlers; `next.config.ts` enforces `X-Robots-Tag: noindex, nofollow, noarchive`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, HSTS, and CSP. |
 
 ### 4.2 Training Dashboard (`/`)
 - **Season Selector & KPIs:** Year selector across all years in the archive; displays selected-year Run Miles, Run Count, Weighted Average Pace, Total Training Time (hours), Cross-Training summary (bike miles, weights, swims, rides), and Lifetime Running/Cycling totals.
@@ -169,6 +172,8 @@ Three tabbed analytical modules backed by URL-addressable state:
 - **People (`/people`):** Normalized training companion cards showing workout count, shared miles/time, activity badges, date span, and inline Add, Edit, Merge (re-linking `workout_people` and combining notes atomically), and Delete.
 
 ### 4.8 Integrations, Backups & Settings (`/settings`)
+- **Shared Access — Invited Read-Only Viewers (`/settings`, Owner-only):**
+  - Invite Google accounts by email (+ optional label), copy the `/signin` link to share manually ($0/mo, no external email service), view status (`invited`, `active`, `revoked`, Google ID pinned badge, last-seen date), and revoke, restore, or remove access with immediate enforcement.
 - **Strava Automatic Sync:**
   - OAuth 2.0 connection (`/api/strava/connect` → `/api/strava/callback`) requesting `read,activity:read_all,profile:read_all`.
   - Configurable `sync_after_date` cutoff (defaults to latest existing workout date on initial connect) to prevent re-importing historical RunningAhead sessions.
@@ -264,6 +269,17 @@ erDiagram
         date sync_after_date
         text webhook_subscription_id
     }
+    invited_users {
+        uuid id PK
+        text email UK
+        text name
+        text role
+        text google_sub UK
+        text status
+        timestamptz invited_at
+        timestamptz last_seen_at
+        timestamptz revoked_at
+    }
 ```
 
 ---
@@ -274,7 +290,7 @@ erDiagram
 | :--- | :--- |
 | **Hosting & Cost** | Operate within Vercel Hobby and Neon Free Tier quotas ($0/month). Minimize Neon compute active time and egress via pooled HTTP connections, parallelized SQL batches, sargable date predicates, and skipping unchanged Strava activities. |
 | **Performance** | Dashboard (`/`) loads in 2 database round-trips (1 rollup + 1 parallel batch). Map interactions reuse a single Leaflet Canvas layer and avoid redundant tile refetches. |
-| **Security** | Single-owner Google OAuth 2.0 + `ALLOWED_GOOGLE_EMAIL` / `ALLOWED_GOOGLE_SUB`; timing-safe webhook/cron/OAuth state checks; verified Strava `404` before webhook deletes; parameterized SQL everywhere; `http(s):` URL sanitization; CSV formula neutralization; strict CSP & HSTS headers. |
+| **Security** | Owner + invited viewer Google OAuth 2.0 (`ALLOWED_GOOGLE_EMAIL`/`ALLOWED_GOOGLE_SUB` + `invited_users` with `google_sub` pinning & instant revocation); Edge + Node RBAC separation; viewer redaction of Body Weight, Apple Health, and CSV/JSON exports; timing-safe webhook/cron/OAuth state checks; verified Strava `404` before webhook deletes; parameterized SQL everywhere; `http(s):` URL sanitization; CSV formula neutralization; strict CSP & HSTS headers. |
 | **Data Integrity** | Multi-table mutations (workout save, people merge, course merge, lap replacement) execute atomically inside PostgreSQL transactions. Calendar dates, UUIDs, and numeric ranges are validated via Zod before reaching Postgres. |
 | **Portability & Recovery** | Full JSON backup covers all 11 training/health/route tables; local development runs identically on embedded PGlite with zero external dependencies. |
 | **Browser & Responsive Support** | Responsive desktop sidebar and mobile topbar layout; light-theme-consistent styling immune to OS dark-mode contrast regressions. |
@@ -284,12 +300,12 @@ erDiagram
 ## 7. Constraints, Assumptions & Out of Scope
 
 ### Constraints & Assumptions
-- **Single User:** No multi-user accounts, RBAC, social feeds, or public sharing URLs.
+- **Single Archive Owner + Invited Viewers:** Only the owner writes data; viewers are invited read-only accounts with no self-signup or public sharing URLs.
 - **External API Limits:** Strava API v3 enforces 100 requests per 15 minutes and 1,000 requests per day; sync logic must budget calls conservatively.
-- **Map Tiles:** OpenStreetMap and Esri World Imagery public tile endpoints are suitable for private single-user volume; commercial tile hosting would be required if opened to multiple users.
+- **Map Tiles:** OpenStreetMap and Esri World Imagery public tile endpoints are suitable for private personal + small-circle viewer volume; commercial tile hosting would be required for broad public traffic.
 
-### Out of Scope (v1.1)
-- Multi-tenant authentication or public athlete profiles.
+### Out of Scope (v1.2)
+- Multi-tenant training logs (multiple independent athletes logging workouts) or self-service public signup.
 - Direct Garmin Connect or Apple HealthKit live API sync (Apple Health is currently populated via offline import into `daily_health_metrics`).
 - Training plan builders, social kudos/comments, or native mobile apps.
 

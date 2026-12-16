@@ -23,9 +23,11 @@ import { formatDistance, formatDuration } from "@/lib/units";
 export function CoursesManager({
   courses,
   initialSearch = "",
+  readOnly = false,
 }: {
   courses: CourseSummary[];
   initialSearch?: string;
+  readOnly?: boolean;
 }) {
   const [search, setSearch] = useState(initialSearch);
   const [tab, setTab] = useState<"all" | "unused">("all");
@@ -188,17 +190,19 @@ export function CoursesManager({
             />
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShowAdd((s) => !s);
-              setError(null);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition cursor-pointer"
-          >
-            {showAdd ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-            {showAdd ? "Close" : "Add Course"}
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowAdd((s) => !s);
+                setError(null);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition cursor-pointer"
+            >
+              {showAdd ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+              {showAdd ? "Close" : "Add Course"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -215,7 +219,7 @@ export function CoursesManager({
         </div>
       )}
 
-      {showAdd && (
+      {!readOnly && showAdd && (
         <form
           onSubmit={handleAdd}
           className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4"
@@ -270,13 +274,13 @@ export function CoursesManager({
                 <th className="py-3 px-4 text-right">Avg Distance</th>
                 <th className="py-3 px-4 text-right">Best Time</th>
                 <th className="py-3 px-4 text-right">Last Used</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                {!readOnly && <th className="py-3 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-500 text-sm">
+                  <td colSpan={readOnly ? 5 : 6} className="py-10 text-center text-slate-500 text-sm">
                     No courses match your filter.
                   </td>
                 </tr>
@@ -336,54 +340,56 @@ export function CoursesManager({
                         <td className="py-2.5 px-4 text-right tabular-nums text-slate-500 whitespace-nowrap">
                           {c.lastUsed || "—"}
                         </td>
-                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={() =>
-                                isEditing ? setEditingId(null) : startEdit(c)
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
-                            >
-                              <Pencil className="h-3 w-3" />
-                              Edit
-                            </button>
-                            {courses.length > 1 && (
+                        {!readOnly && (
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
                                 disabled={isPending}
                                 onClick={() =>
-                                  isMerging ? setMergingId(null) : startMerge(c)
+                                  isEditing ? setEditingId(null) : startEdit(c)
                                 }
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
                               >
-                                <GitMerge className="h-3 w-3" />
-                                Merge
+                                <Pencil className="h-3 w-3" />
+                                Edit
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={() => {
-                                if (isDeleting) {
-                                  setDeletingId(null);
-                                } else {
-                                  clearModes();
-                                  setDeletingId(c.id);
-                                }
-                              }}
-                              aria-label={`Delete ${c.name}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          </div>
-                        </td>
+                              {courses.length > 1 && (
+                                <button
+                                  type="button"
+                                  disabled={isPending}
+                                  onClick={() =>
+                                    isMerging ? setMergingId(null) : startMerge(c)
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  <GitMerge className="h-3 w-3" />
+                                  Merge
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={isPending}
+                                onClick={() => {
+                                  if (isDeleting) {
+                                    setDeletingId(null);
+                                  } else {
+                                    clearModes();
+                                    setDeletingId(c.id);
+                                  }
+                                }}
+                                aria-label={`Delete ${c.name}`}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
 
                       {/* Inline Edit Row */}
-                      {isEditing && (
+                      {!readOnly && isEditing && (
                         <tr className="bg-slate-50/90">
                           <td colSpan={6} className="px-4 py-3">
                             <form

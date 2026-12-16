@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Search, ChevronLeft, ChevronRight, X, Users } from "lucide-react";
-import { requireOwner } from "@/lib/require-owner";
+import { requireViewer } from "@/lib/require-owner";
 import { getAvailableYears, getCompanionsList, getWorkoutsList } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
 import {
@@ -27,7 +27,7 @@ export default async function TrainingLogPage({
     page?: string;
   }>;
 }) {
-  const owner = await requireOwner();
+  const owner = await requireViewer();
   const params = await searchParams;
   const activity = params.activity || "All";
   const year = params.year && Number.isFinite(Number(params.year)) ? Number(params.year) : undefined;

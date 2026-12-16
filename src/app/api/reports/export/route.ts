@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
-import { requireOwnerApi } from "@/lib/require-owner";
+import { requireOwnerApiStatus } from "@/lib/require-owner";
 import { getFilteredWorkoutsForExport } from "@/lib/reports";
 import { csvEscape } from "@/lib/csv";
 import { getLocalTodayIso } from "@/lib/dates";
 import { formatDuration, formatPace, metersToMiles } from "@/lib/units";
 
 export async function GET(request: Request) {
-  const owner = await requireOwnerApi();
-  if (!owner) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const authz = await requireOwnerApiStatus();
+  if (!authz.ok) {
+    return NextResponse.json(
+      { error: authz.status === 403 ? "Forbidden" : "Unauthorized" },
+      { status: authz.status }
+    );
   }
 
   const { searchParams } = new URL(request.url);

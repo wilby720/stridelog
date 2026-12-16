@@ -7,7 +7,7 @@ import {
   isValidIsoDate,
   isValidUuid,
 } from "@/lib/dates";
-import { requireOwner } from "@/lib/require-owner";
+import { requireOwner, requireViewer } from "@/lib/require-owner";
 import { formatPace, MILE_METERS, YARD_METERS } from "@/lib/units";
 
 export type DatePreset =
@@ -442,7 +442,7 @@ function buildWhereConditions(f: ResolvedReportFilters): SQL {
 export async function getReportBuilderData(
   raw: ReportFilterInput
 ): Promise<ReportBuilderResult> {
-  await requireOwner();
+  await requireViewer();
   await ensureLocalSchema();
 
   const filters = resolveReportFilters(raw);
@@ -871,7 +871,7 @@ export async function getTrainingTrendsData(params: {
   year?: number;
   window?: string;
 }): Promise<TrainingTrendsResult> {
-  await requireOwner();
+  await requireViewer();
   await ensureLocalSchema();
 
   const today = getLocalTodayChicago();

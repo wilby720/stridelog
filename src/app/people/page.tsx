@@ -1,4 +1,4 @@
-import { requireOwner } from "@/lib/require-owner";
+import { requireViewer } from "@/lib/require-owner";
 import { getPeopleList } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
 import { PeopleManager } from "@/components/PeopleManager";
@@ -6,7 +6,7 @@ import { PeopleManager } from "@/components/PeopleManager";
 export const dynamic = "force-dynamic";
 
 export default async function PeoplePage() {
-  const owner = await requireOwner();
+  const owner = await requireViewer();
   const people = await getPeopleList();
 
   const totalTags = people.reduce((acc, p) => acc + p.workoutCount, 0);
@@ -24,7 +24,7 @@ export default async function PeoplePage() {
           </p>
         </div>
 
-        <PeopleManager people={people} />
+        <PeopleManager people={people} readOnly={!owner.isOwner} />
       </div>
     </AppShell>
   );

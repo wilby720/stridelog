@@ -172,4 +172,19 @@ CREATE TABLE IF NOT EXISTS strava_connections (
   webhook_subscription_id TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS invited_users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email TEXT NOT NULL UNIQUE,
+  name TEXT,
+  role TEXT NOT NULL DEFAULT 'viewer',
+  google_sub TEXT,
+  status TEXT NOT NULL DEFAULT 'invited',
+  invited_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  accepted_at TIMESTAMPTZ,
+  last_seen_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS invited_users_status_idx ON invited_users (status);
+CREATE UNIQUE INDEX IF NOT EXISTS invited_users_google_sub_uidx ON invited_users (google_sub) WHERE google_sub IS NOT NULL;
 `;

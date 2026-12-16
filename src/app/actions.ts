@@ -9,6 +9,7 @@ import {
   bodyWeights,
   courses,
   equipment,
+  invitedUsers,
   people,
   raceResults,
   stravaConnections,
@@ -17,8 +18,9 @@ import {
   workoutPeople,
   workouts,
 } from "@/db/schema";
+import { isAllowedOwnerEmail } from "@/lib/auth-mode";
 import { isValidIsoDate, isValidUuid } from "@/lib/dates";
-import { requireOwner } from "@/lib/require-owner";
+import { requireOwnerAction } from "@/lib/require-owner";
 import { revalidateTrainingViews } from "@/lib/revalidate";
 import { sanitizeHttpUrl } from "@/lib/security";
 import {
@@ -136,7 +138,7 @@ function assertRange(
 }
 
 export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: string }> {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
 
   const data = workoutPayloadSchema.parse(raw);
@@ -372,7 +374,7 @@ export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: stri
 }
 
 export async function deleteWorkoutAction(id: string) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
   const validId = z.string().uuid().parse(id);
 
@@ -399,7 +401,7 @@ const equipmentPayloadSchema = z.object({
 export type EquipmentPayload = z.infer<typeof equipmentPayloadSchema>;
 
 export async function saveEquipmentAction(raw: EquipmentPayload) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
   const data = equipmentPayloadSchema.parse(raw);
 
@@ -440,7 +442,7 @@ export async function saveEquipmentAction(raw: EquipmentPayload) {
 }
 
 export async function toggleEquipmentRetiredAction(id: string, retired: boolean) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
   const validId = z.string().uuid().parse(id);
   await db.update(equipment).set({ retired }).where(eq(equipment.id, validId));
@@ -448,7 +450,7 @@ export async function toggleEquipmentRetiredAction(id: string, retired: boolean)
 }
 
 export async function syncStravaNowAction(afterDate?: string) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
   const cleanDate = afterDate && isValidIsoDate(afterDate) ? afterDate : undefined;
   const result = await syncRecentStravaActivities({ afterDate: cleanDate });
@@ -457,7 +459,7 @@ export async function syncStravaNowAction(afterDate?: string) {
 }
 
 export async function updateStravaSyncDateAction(syncAfterDate: string) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
   const validDate = validIsoDateSchema.parse(syncAfterDate);
   const conn = await getStravaConnection();
@@ -470,7 +472,7 @@ export async function updateStravaSyncDateAction(syncAfterDate: string) {
 }
 
 export async function registerStravaWebhookAction(callbackUrl: string) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
   const parsedUrl = new URL(z.string().url().parse(callbackUrl));
   if (parsedUrl.protocol !== "https:") {
@@ -485,7 +487,7 @@ export async function registerStravaWebhookAction(callbackUrl: string) {
 }
 
 export async function disconnectStravaAction() {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
   await disconnectAndDeauthorizeStrava();
   revalidateTrainingViews();
@@ -495,7 +497,7 @@ export async function updateEquipmentStravaGearIdAction(
   equipmentId: string,
   stravaGearId: string
 ) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
   const validId = z.string().uuid().parse(equipmentId);
   const trimmed = stravaGearId.trim() || null;
@@ -515,7 +517,7 @@ const personPayloadSchema = z.object({
 export type PersonPayload = z.infer<typeof personPayloadSchema>;
 
 export async function savePersonAction(raw: PersonPayload) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
 
   const data = personPayloadSchema.parse(raw);
@@ -559,7 +561,7 @@ export async function savePersonAction(raw: PersonPayload) {
 }
 
 export async function mergePeopleAction(raw: { sourceId: string; targetId: string }) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
 
   const { sourceId, targetId } = z
@@ -619,7 +621,7 @@ export async function mergePeopleAction(raw: { sourceId: string; targetId: strin
 }
 
 export async function deletePersonAction(id: string) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
 
   const validId = z.string().uuid().parse(id);
@@ -637,7 +639,7 @@ const coursePayloadSchema = z.object({
 export type CoursePayload = z.infer<typeof coursePayloadSchema>;
 
 export async function saveCourseAction(raw: CoursePayload) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
 
   const data = coursePayloadSchema.parse(raw);
@@ -679,7 +681,7 @@ export async function saveCourseAction(raw: CoursePayload) {
 }
 
 export async function mergeCoursesAction(raw: { sourceId: string; targetId: string }) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
 
   const { sourceId, targetId } = z
@@ -726,11 +728,88 @@ export async function mergeCoursesAction(raw: { sourceId: string; targetId: stri
 }
 
 export async function deleteCourseAction(id: string) {
-  await requireOwner();
+  await requireOwnerAction();
   await ensureLocalSchema();
 
   const validId = z.string().uuid().parse(id);
   await db.delete(courses).where(eq(courses.id, validId));
+
+  revalidateTrainingViews();
+}
+
+const inviteViewerSchema = z.object({
+  email: z.string().trim().email("Please enter a valid email address."),
+  name: z.string().trim().max(120).optional().default(""),
+});
+
+export async function inviteViewerAction(raw: { email: string; name?: string }) {
+  await requireOwnerAction();
+  await ensureLocalSchema();
+
+  const data = inviteViewerSchema.parse(raw);
+  const email = data.email.toLowerCase();
+  const name = data.name.trim() || null;
+
+  if (isAllowedOwnerEmail(email)) {
+    throw new Error("That email is already the primary owner account.");
+  }
+
+  const [existing] = await db
+    .select()
+    .from(invitedUsers)
+    .where(eq(invitedUsers.email, email))
+    .limit(1);
+
+  if (existing) {
+    if (existing.status === "active") {
+      if (name && name !== existing.name) {
+        await db.update(invitedUsers).set({ name }).where(eq(invitedUsers.id, existing.id));
+        revalidateTrainingViews();
+        return;
+      }
+      throw new Error(`${email} already has active read-only access.`);
+    }
+    // Re-activate revoked or refresh pending invite
+    await db
+      .update(invitedUsers)
+      .set({
+        status: existing.acceptedAt ? "active" : "invited",
+        name: name ?? existing.name,
+        revokedAt: null,
+        invitedAt: new Date(),
+      })
+      .where(eq(invitedUsers.id, existing.id));
+  } else {
+    await db.insert(invitedUsers).values({
+      email,
+      name,
+      role: "viewer",
+      status: "invited",
+    });
+  }
+
+  revalidateTrainingViews();
+}
+
+export async function revokeViewerAction(id: string) {
+  await requireOwnerAction();
+  await ensureLocalSchema();
+
+  const validId = z.string().uuid().parse(id);
+  await db
+    .update(invitedUsers)
+    .set({ status: "revoked", revokedAt: new Date() })
+    .where(eq(invitedUsers.id, validId));
+
+  revalidateTrainingViews();
+}
+
+export async function deleteInvitedUserAction(id: string) {
+  await requireOwnerAction();
+  await ensureLocalSchema();
+
+  const validId = z.string().uuid().parse(id);
+  await db.delete(invitedUsers).where(eq(invitedUsers.id, validId));
 
   revalidateTrainingViews();
 }

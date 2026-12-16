@@ -1,4 +1,4 @@
-import { requireOwner } from "@/lib/require-owner";
+import { requireViewer } from "@/lib/require-owner";
 import { getHeatmapRoutes } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
 import { PersonalHeatmap } from "@/components/PersonalHeatmap";
@@ -6,7 +6,7 @@ import { PersonalHeatmap } from "@/components/PersonalHeatmap";
 export const dynamic = "force-dynamic";
 
 export default async function RouteMapPage() {
-  const owner = await requireOwner();
+  const owner = await requireViewer();
   const routes = await getHeatmapRoutes();
 
   return (

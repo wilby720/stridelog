@@ -121,9 +121,11 @@ function formatPaceSeconds(sec: number, isBike: boolean): string {
 export function ReportBuilder({
   report,
   options,
+  canExport = true,
 }: {
   report: ReportBuilderResult;
   options: FilterOptions;
+  canExport?: boolean;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -843,24 +845,26 @@ export function ReportBuilder({
               Click any column header to sort, or click a row label to open matching workouts.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={rows.length === 0}
-              onClick={downloadSummaryCsv}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Summary CSV
-            </button>
-            <a
-              href={rawExportHref}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Workouts CSV
-            </a>
-          </div>
+          {canExport && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={rows.length === 0}
+                onClick={downloadSummaryCsv}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Summary CSV
+              </button>
+              <a
+                href={rawExportHref}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Workouts CSV
+              </a>
+            </div>
+          )}
         </div>
 
         <div className="overflow-x-auto">

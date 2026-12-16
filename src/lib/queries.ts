@@ -5,6 +5,7 @@ import {
   courses,
   dailyHealthMetrics,
   equipment,
+  invitedUsers,
   people,
   raceResults,
   workoutExercises,
@@ -13,7 +14,7 @@ import {
   workoutRoutes,
   workouts,
 } from "@/db/schema";
-import { requireOwner } from "@/lib/require-owner";
+import { requireOwner, requireViewer } from "@/lib/require-owner";
 import {
   addDaysIso,
   formatShortDate,
@@ -174,7 +175,7 @@ const MONTH_LABELS = [
 ];
 
 export async function getAvailableYears(): Promise<number[]> {
-  await requireOwner();
+  await requireViewer();
   await ensureLocalSchema();
   const res = await db.execute<{ yr: number }>(sql`
     SELECT DISTINCT EXTRACT(YEAR FROM workout_date)::int AS yr
@@ -188,7 +189,7 @@ export async function getAvailableYears(): Promise<number[]> {
 }
 
 export async function getDashboardData(requestedYear?: number): Promise<DashboardSummary> {
-  await requireOwner();
+  const user = await requireViewer();
   await ensureLocalSchema();
 
   const { today, year: curYear } = getLocalYearMonth();
@@ -355,16 +356,18 @@ export async function getDashboardData(requestedYear?: number): Promise<Dashboar
       GROUP BY e.id
       ORDER BY e.activity_type ASC, total_m DESC
     `),
-    db.execute<{
-      measured_date: string;
-      weight_lbs: string;
-    }>(sql`
-      SELECT measured_date::text AS measured_date, AVG(weight_lbs)::numeric(6,1)::text AS weight_lbs
-      FROM body_weights
-      WHERE measured_date >= ${weightCutoff}::date
-      GROUP BY measured_date
-      ORDER BY measured_date ASC
-    `),
+    user.isOwner
+      ? db.execute<{
+          measured_date: string;
+          weight_lbs: string;
+        }>(sql`
+          SELECT measured_date::text AS measured_date, AVG(weight_lbs)::numeric(6,1)::text AS weight_lbs
+          FROM body_weights
+          WHERE measured_date >= ${weightCutoff}::date
+          GROUP BY measured_date
+          ORDER BY measured_date ASC
+        `)
+      : Promise.resolve({ rows: [] as Array<{ measured_date: string; weight_lbs: string }> }),
     db
       .select({
         id: workouts.id,
@@ -660,7 +663,7 @@ export async function getDashboardData(requestedYear?: number): Promise<Dashboar
 }
 
 export async function getCalendarMonth(year: number, month: number) {
-  await requireOwner();
+  await requireViewer();
   await ensureLocalSchema();
 
   // Month is 1-12; fetch full padded grid from Monday of first week to Sunday of last week
@@ -720,7 +723,7 @@ export async function getWorkoutsList(filters: {
   page?: number;
   pageSize?: number;
 }) {
-  await requireOwner();
+  const user = await requireViewer();
   await ensureLocalSchema();
 
   const page = Math.max(1, filters.page ?? 1);
@@ -845,6 +848,7 @@ export async function getWorkoutsList(filters: {
 
   const items = rawItems.map((w) => ({
     ...w,
+    weightLbs: user.isOwner ? w.weightLbs : null,
     companions: peopleByWorkout.get(w.id) ?? [],
   }));
 
@@ -858,7 +862,7 @@ export async function getWorkoutsList(filters: {
 }
 
 export async function getWorkoutDetail(id: string) {
-  await requireOwner();
+  const user = await requireViewer();
   await ensureLocalSchema();
 
   if (!isValidUuid(id)) return null;
@@ -910,6 +914,7 @@ export async function getWorkoutDetail(id: string) {
 
   return {
     ...row,
+    weight: user.isOwner ? row.weight : null,
     intervals,
     exercises,
     companions,
@@ -935,7 +940,7 @@ export interface HeatmapRouteItem {
 }
 
 export async function getHeatmapRoutes(): Promise<HeatmapRouteItem[]> {
-  await requireOwner();
+  await requireViewer();
   await ensureLocalSchema();
 
   const rows = await db
@@ -964,7 +969,7 @@ export async function getHeatmapRoutes(): Promise<HeatmapRouteItem[]> {
 }
 
 export async function getEquipmentList() {
-  await requireOwner();
+  await requireViewer();
   await ensureLocalSchema();
 
   const res = await db.execute<{
@@ -1032,7 +1037,7 @@ export async function getEquipmentList() {
 }
 
 export async function getCoursesList(search?: string): Promise<CourseSummary[]> {
-  await requireOwner();
+  await requireViewer();
   await ensureLocalSchema();
 
   const pattern = search?.trim() ? `%${search.trim()}%` : null;
@@ -1078,7 +1083,7 @@ export async function getCoursesList(search?: string): Promise<CourseSummary[]> 
 }
 
 export async function getFormOptions() {
-  await requireOwner();
+  await requireViewer();
   await ensureLocalSchema();
 
   const [gearList, courseList, peopleList] = await Promise.all([
@@ -1129,7 +1134,7 @@ export async function getFormOptions() {
 export async function getCompanionsList(): Promise<
   Array<{ id: string; name: string; count: number }>
 > {
-  await requireOwner();
+  await requireViewer();
   await ensureLocalSchema();
 
   const res = await db.execute<{ id: string; name: string; cnt: number }>(sql`
@@ -1148,7 +1153,7 @@ export async function getCompanionsList(): Promise<
 }
 
 export async function getPeopleList(): Promise<PersonSummary[]> {
-  await requireOwner();
+  await requireViewer();
   await ensureLocalSchema();
 
   const res = await db.execute<{
@@ -1196,7 +1201,7 @@ export async function getPeopleList(): Promise<PersonSummary[]> {
 }
 
 export async function getRacesList() {
-  await requireOwner();
+  await requireViewer();
   await ensureLocalSchema();
 
   const res = await db
@@ -1225,6 +1230,29 @@ export async function getRacesList() {
     .orderBy(desc(workouts.workoutDate));
 
   return res;
+}
+
+export async function getInvitedUsersList() {
+  await requireOwner();
+  await ensureLocalSchema();
+
+  const rows = await db
+    .select()
+    .from(invitedUsers)
+    .orderBy(desc(invitedUsers.invitedAt));
+
+  return rows.map((u) => ({
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    role: u.role,
+    status: u.status,
+    googleSubPinned: Boolean(u.googleSub),
+    invitedAt: u.invitedAt.toISOString(),
+    acceptedAt: u.acceptedAt?.toISOString() ?? null,
+    lastSeenAt: u.lastSeenAt?.toISOString() ?? null,
+    revokedAt: u.revokedAt?.toISOString() ?? null,
+  }));
 }
 
 export async function getAllExportData() {

@@ -11,7 +11,7 @@ import {
   Flame,
   TrendingUp,
 } from "lucide-react";
-import { requireOwner } from "@/lib/require-owner";
+import { requireViewer } from "@/lib/require-owner";
 import { getDashboardData } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
 import { DashboardCharts } from "@/components/DashboardCharts";
@@ -29,7 +29,7 @@ export default async function DashboardPage({
 }: {
   searchParams: Promise<{ year?: string }>;
 }) {
-  const owner = await requireOwner();
+  const owner = await requireViewer();
   const params = await searchParams;
   const parsedYear = params.year ? Number(params.year) : undefined;
   const data = await getDashboardData(
@@ -320,7 +320,7 @@ export default async function DashboardPage({
                 href="/equipment"
                 className="text-xs font-medium text-emerald-600 hover:text-emerald-700 inline-flex items-center gap-1"
               >
-                Manage gear <ArrowRight className="h-3.5 w-3.5" />
+                {owner.isOwner ? "Manage gear" : "View gear"} <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
             <div className="space-y-4">

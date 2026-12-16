@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Trophy } from "lucide-react";
-import { requireOwner } from "@/lib/require-owner";
+import { requireViewer } from "@/lib/require-owner";
 import { getCoursesList, getRacesList } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
 import { CoursesManager } from "@/components/CoursesManager";
@@ -13,7 +13,7 @@ export default async function CoursesAndRacesPage({
 }: {
   searchParams: Promise<{ q?: string }>;
 }) {
-  const owner = await requireOwner();
+  const owner = await requireViewer();
   const params = await searchParams;
   const q = params.q || "";
 
@@ -94,7 +94,11 @@ export default async function CoursesAndRacesPage({
         </section>
 
         {/* Courses Library */}
-        <CoursesManager courses={courseList} initialSearch={q} />
+        <CoursesManager
+          courses={courseList}
+          initialSearch={q}
+          readOnly={!owner.isOwner}
+        />
       </div>
     </AppShell>
   );

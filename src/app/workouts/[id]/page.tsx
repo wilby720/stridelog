@@ -15,7 +15,7 @@ import {
   Trophy,
   Users,
 } from "lucide-react";
-import { requireOwner } from "@/lib/require-owner";
+import { requireViewer } from "@/lib/require-owner";
 import { getWorkoutDetail } from "@/lib/queries";
 import { sanitizeHttpUrl } from "@/lib/security";
 import { AppShell } from "@/components/AppShell";
@@ -35,7 +35,7 @@ export default async function WorkoutDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const owner = await requireOwner();
+  const owner = await requireViewer();
   const { id } = await params;
   const detail = await getWorkoutDetail(id);
   if (!detail) notFound();
@@ -84,16 +84,18 @@ export default async function WorkoutDetailPage({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Link
-              href={`/workouts/${workout.id}/edit`}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Pencil className="h-4 w-4" />
-              Edit
-            </Link>
-            <DeleteWorkoutButton workoutId={workout.id} />
-          </div>
+          {owner.isOwner && (
+            <div className="flex items-center gap-2">
+              <Link
+                href={`/workouts/${workout.id}/edit`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Pencil className="h-4 w-4" />
+                Edit
+              </Link>
+              <DeleteWorkoutButton workoutId={workout.id} />
+            </div>
+          )}
         </div>
 
         {/* Summary KPI Strip */}

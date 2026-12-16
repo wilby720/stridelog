@@ -20,7 +20,13 @@ import {
 import type { PersonSummary } from "@/lib/queries";
 import { ACTIVITY_BADGE_STYLES, formatDuration } from "@/lib/units";
 
-export function PeopleManager({ people }: { people: PersonSummary[] }) {
+export function PeopleManager({
+  people,
+  readOnly = false,
+}: {
+  people: PersonSummary[];
+  readOnly?: boolean;
+}) {
   const [search, setSearch] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [newName, setNewName] = useState("");
@@ -150,21 +156,23 @@ export function PeopleManager({ people }: { people: PersonSummary[] }) {
           />
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setShowAdd((s) => !s);
-            setError(null);
-          }}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 transition self-start cursor-pointer"
-        >
-          {showAdd ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          {showAdd ? "Close Form" : "Add Person"}
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => {
+              setShowAdd((s) => !s);
+              setError(null);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 transition self-start cursor-pointer"
+          >
+            {showAdd ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+            {showAdd ? "Close Form" : "Add Person"}
+          </button>
+        )}
       </div>
 
       {/* Add Form */}
-      {showAdd && (
+      {!readOnly && showAdd && (
         <form
           onSubmit={handleAdd}
           className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4"
@@ -429,47 +437,49 @@ export function PeopleManager({ people }: { people: PersonSummary[] }) {
                         : `${p.firstWorkoutDate} – ${p.lastWorkoutDate}`
                       : "Untagged"}
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={isPending}
-                      onClick={() =>
-                        isEditing ? setEditingId(null) : startEdit(p)
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
-                    >
-                      <Pencil className="h-3 w-3" />
-                      Edit
-                    </button>
-                    {mergeCandidates.length > 0 && (
+                  {!readOnly && (
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         disabled={isPending}
                         onClick={() =>
-                          isMerging ? setMergingId(null) : startMerge(p)
+                          isEditing ? setEditingId(null) : startEdit(p)
                         }
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
                       >
-                        <GitMerge className="h-3 w-3" />
-                        Merge
+                        <Pencil className="h-3 w-3" />
+                        Edit
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={isPending}
-                      onClick={() => {
-                        if (isDeleting) {
-                          setDeletingId(null);
-                        } else {
-                          clearModes();
-                          setDeletingId(p.id);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/50 px-2 py-1 font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
+                      {mergeCandidates.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() =>
+                            isMerging ? setMergingId(null) : startMerge(p)
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <GitMerge className="h-3 w-3" />
+                          Merge
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => {
+                          if (isDeleting) {
+                            setDeletingId(null);
+                          } else {
+                            clearModes();
+                            setDeletingId(p.id);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/50 px-2 py-1 font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             );

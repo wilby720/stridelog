@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   CalendarDays,
+  Eye,
   Footprints,
   ListFilter,
   Map as MapIcon,
@@ -18,15 +19,15 @@ import { signOut } from "@/auth";
 import type { AuthenticatedOwner } from "@/lib/require-owner";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Dashboard", icon: Activity },
-  { href: "/calendar", label: "Calendar", icon: CalendarDays },
-  { href: "/log", label: "Training Log", icon: ListFilter },
-  { href: "/reports", label: "Reports", icon: BarChart3 },
-  { href: "/map", label: "Route Map", icon: MapIcon },
-  { href: "/equipment", label: "Gear & Shoes", icon: Footprints },
-  { href: "/courses", label: "Courses & Races", icon: MapPin },
-  { href: "/people", label: "People", icon: Users },
-  { href: "/settings", label: "Backup & Security", icon: Settings },
+  { href: "/", label: "Dashboard", icon: Activity, ownerOnly: false },
+  { href: "/calendar", label: "Calendar", icon: CalendarDays, ownerOnly: false },
+  { href: "/log", label: "Training Log", icon: ListFilter, ownerOnly: false },
+  { href: "/reports", label: "Reports", icon: BarChart3, ownerOnly: false },
+  { href: "/map", label: "Route Map", icon: MapIcon, ownerOnly: false },
+  { href: "/equipment", label: "Gear & Shoes", icon: Footprints, ownerOnly: false },
+  { href: "/courses", label: "Courses & Races", icon: MapPin, ownerOnly: false },
+  { href: "/people", label: "People", icon: Users, ownerOnly: false },
+  { href: "/settings", label: "Backup & Security", icon: Settings, ownerOnly: true },
 ];
 
 export function AppShell({
@@ -38,6 +39,7 @@ export function AppShell({
   activePath: string;
   children: React.ReactNode;
 }) {
+  const visibleNav = NAV_ITEMS.filter((item) => !item.ownerOnly || owner.isOwner);
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50">
       {/* Sidebar (Desktop) / Topbar (Mobile) */}
@@ -53,17 +55,24 @@ export function AppShell({
             </div>
           </Link>
 
-          <Link
-            href="/workouts/new"
-            className="lg:mt-4 inline-flex lg:w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-3.5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition shadow-sm"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Log Workout</span>
-          </Link>
+          {owner.isOwner ? (
+            <Link
+              href="/workouts/new"
+              className="lg:mt-4 inline-flex lg:w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-3.5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition shadow-sm"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Log Workout</span>
+            </Link>
+          ) : (
+            <div className="lg:mt-4 inline-flex lg:w-full items-center justify-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs font-semibold text-sky-300">
+              <Eye className="h-3.5 w-3.5" />
+              <span>Read-Only View</span>
+            </div>
+          )}
         </div>
 
         <nav className="px-3 pb-3 lg:px-3 lg:py-2 flex lg:flex-col gap-1 overflow-x-auto lg:flex-1">
-          {NAV_ITEMS.map((item) => {
+          {visibleNav.map((item) => {
             const Icon = item.icon;
             const isActive =
               item.href === "/"
@@ -97,10 +106,15 @@ export function AppShell({
                 Disabled automatically in production. Configure Google OAuth in Settings.
               </p>
             </div>
-          ) : (
+          ) : owner.isOwner ? (
             <div className="flex items-center gap-2 text-xs text-emerald-400 mb-2">
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
               <span>Google Auth Active</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-xs text-sky-400 mb-2">
+              <Eye className="h-3.5 w-3.5 shrink-0" />
+              <span>Read-Only Viewer</span>
             </div>
           )}
 

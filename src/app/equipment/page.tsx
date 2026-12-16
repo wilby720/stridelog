@@ -1,4 +1,4 @@
-import { requireOwner } from "@/lib/require-owner";
+import { requireViewer } from "@/lib/require-owner";
 import { getLocalTodayIso } from "@/lib/dates";
 import { getEquipmentList } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
@@ -7,7 +7,7 @@ import { EquipmentManager } from "@/components/EquipmentManager";
 export const dynamic = "force-dynamic";
 
 export default async function EquipmentPage() {
-  const owner = await requireOwner();
+  const owner = await requireViewer();
   const items = await getEquipmentList();
 
   const totalRunGearMiles = items
@@ -25,7 +25,11 @@ export default async function EquipmentPage() {
           </p>
         </div>
 
-        <EquipmentManager items={items} defaultDate={getLocalTodayIso()} />
+        <EquipmentManager
+          items={items}
+          defaultDate={getLocalTodayIso()}
+          readOnly={!owner.isOwner}
+        />
       </div>
     </AppShell>
   );

@@ -244,6 +244,23 @@ export const stravaConnections = pgTable("strava_connections", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const invitedUsers = pgTable(
+  "invited_users",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    email: text("email").notNull().unique(),
+    name: text("name"),
+    role: text("role").default("viewer").notNull(),
+    googleSub: text("google_sub"),
+    status: text("status").default("invited").notNull(), // invited | active | revoked
+    invitedAt: timestamp("invited_at", { withTimezone: true }).defaultNow().notNull(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [index("invited_users_status_idx").on(t.status)]
+);
+
 export type Course = typeof courses.$inferSelect;
 export type Equipment = typeof equipment.$inferSelect;
 export type Workout = typeof workouts.$inferSelect;
@@ -256,3 +273,4 @@ export type WorkoutPerson = typeof workoutPeople.$inferSelect;
 export type WorkoutRoute = typeof workoutRoutes.$inferSelect;
 export type DailyHealthMetric = typeof dailyHealthMetrics.$inferSelect;
 export type StravaConnection = typeof stravaConnections.$inferSelect;
+export type InvitedUser = typeof invitedUsers.$inferSelect;

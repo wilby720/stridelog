@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
-import { requireOwner } from "@/lib/require-owner";
+import { requireViewer } from "@/lib/require-owner";
 import { getLocalYearMonth } from "@/lib/dates";
 import { getCalendarMonth } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
@@ -35,7 +35,7 @@ export default async function CalendarPage({
 }: {
   searchParams: Promise<{ year?: string; month?: string }>;
 }) {
-  const owner = await requireOwner();
+  const owner = await requireViewer();
   const params = await searchParams;
   const { year: curYear, month: curMonth } = getLocalYearMonth();
   const year = params.year ? Number(params.year) : curYear;
@@ -182,13 +182,15 @@ export default async function CalendarPage({
                         >
                           {day.dayNum}
                         </span>
-                        <Link
-                          href={`/workouts/new?date=${day.dateStr}`}
-                          title={`Log workout on ${day.dateStr}`}
-                          className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </Link>
+                        {owner.isOwner && (
+                          <Link
+                            href={`/workouts/new?date=${day.dateStr}`}
+                            title={`Log workout on ${day.dateStr}`}
+                            className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </Link>
+                        )}
                       </div>
 
                       <div className="space-y-1 flex-1">

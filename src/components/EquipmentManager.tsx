@@ -27,9 +27,11 @@ export interface EquipmentRow {
 export function EquipmentManager({
   items,
   defaultDate,
+  readOnly = false,
 }: {
   items: EquipmentRow[];
   defaultDate: string;
+  readOnly?: boolean;
 }) {
   const [tab, setTab] = useState<"active" | "retired">("active");
   const [showForm, setShowForm] = useState(false);
@@ -148,22 +150,24 @@ export function EquipmentManager({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (showForm) {
-              setShowForm(false);
-              resetForm();
-            } else {
-              resetForm();
-              setShowForm(true);
-            }
-          }}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 transition self-start cursor-pointer"
-        >
-          {showForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          {showForm ? "Close Form" : "Add Gear / Shoe"}
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => {
+              if (showForm) {
+                setShowForm(false);
+                resetForm();
+              } else {
+                resetForm();
+                setShowForm(true);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 transition self-start cursor-pointer"
+          >
+            {showForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+            {showForm ? "Close Form" : "Add Gear / Shoe"}
+          </button>
+        )}
       </div>
 
       {error && (
@@ -179,7 +183,7 @@ export function EquipmentManager({
         </div>
       )}
 
-      {showForm && (
+      {!readOnly && showForm && (
         <form
           onSubmit={handleSave}
           className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4"
@@ -390,32 +394,34 @@ export function EquipmentManager({
                   {g.costPerMile != null && <span>${g.costPerMile.toFixed(2)}/mi</span>}
                   {g.lastUsed && <span>Last: {g.lastUsed}</span>}
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    disabled={isPending}
-                    onClick={() => startEdit(g)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
-                  >
-                    <Pencil className="h-3 w-3" /> Edit
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isPending}
-                    onClick={() => handleToggleRetired(g)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
-                  >
-                    {g.retired ? (
-                      <>
-                        <RotateCcw className="h-3.5 w-3.5" /> Reactivate
-                      </>
-                    ) : (
-                      <>
-                        <Archive className="h-3.5 w-3.5" /> Retire
-                      </>
-                    )}
-                  </button>
-                </div>
+                {!readOnly && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => startEdit(g)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Pencil className="h-3 w-3" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => handleToggleRetired(g)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                    >
+                      {g.retired ? (
+                        <>
+                          <RotateCcw className="h-3.5 w-3.5" /> Reactivate
+                        </>
+                      ) : (
+                        <>
+                          <Archive className="h-3.5 w-3.5" /> Retire
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           );

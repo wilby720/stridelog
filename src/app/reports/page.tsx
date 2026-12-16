@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { BarChart3, HeartPulse, TrendingUp } from "lucide-react";
-import { requireOwner } from "@/lib/require-owner";
+import { requireViewer } from "@/lib/require-owner";
 import { getFormOptions } from "@/lib/queries";
 import {
   getHealthTrendsData,
@@ -33,12 +33,12 @@ export default async function ReportsPage({
     window?: string;
   }>;
 }) {
-  const owner = await requireOwner();
+  const owner = await requireViewer();
   const params = await searchParams;
   const activeTab =
     params.tab === "trends"
       ? "trends"
-      : params.tab === "health"
+      : params.tab === "health" && owner.isOwner
         ? "health"
         : "builder";
   const activityParam = params.activity || "Run";
@@ -71,17 +71,19 @@ export default async function ReportsPage({
         <TrendingUp className={`h-3.5 w-3.5 ${activeTab === "trends" ? "text-emerald-600" : ""}`} />
         Training Trends
       </Link>
-      <Link
-        href={healthHref}
-        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-          activeTab === "health"
-            ? "bg-white text-slate-900 shadow-sm"
-            : "text-slate-600 hover:text-slate-900"
-        }`}
-      >
-        <HeartPulse className={`h-3.5 w-3.5 ${activeTab === "health" ? "text-rose-500" : ""}`} />
-        Health &amp; Readiness
-      </Link>
+      {owner.isOwner && (
+        <Link
+          href={healthHref}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+            activeTab === "health"
+              ? "bg-white text-slate-900 shadow-sm"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          <HeartPulse className={`h-3.5 w-3.5 ${activeTab === "health" ? "text-rose-500" : ""}`} />
+          Health &amp; Readiness
+        </Link>
+      )}
     </div>
   );
 
@@ -117,7 +119,7 @@ export default async function ReportsPage({
       }),
       getFormOptions(),
     ]);
-    content = <ReportBuilder report={report} options={options} />;
+    content = <ReportBuilder report={report} options={options} canExport={owner.isOwner} />;
   }
 
   return (
@@ -129,7 +131,9 @@ export default async function ReportsPage({
               Reports &amp; Analytics
             </h1>
             <p className="text-sm text-slate-500">
-              Explore custom slices of your training archive, fitness trends, and Apple Health recovery signals.
+              {owner.isOwner
+                ? "Explore custom slices of your training archive, fitness trends, and Apple Health recovery signals."
+                : "Explore custom slices of the training archive and fitness trends."}
             </p>
           </div>
           {tabSwitcher}

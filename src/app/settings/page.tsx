@@ -11,8 +11,10 @@ import { db, ensureLocalSchema } from "@/db";
 import { equipment } from "@/db/schema";
 import { requireOwner } from "@/lib/require-owner";
 import { getLocalTodayIso } from "@/lib/dates";
+import { getInvitedUsersList } from "@/lib/queries";
 import { getStravaConnection, isStravaConfigured } from "@/lib/strava";
 import { AppShell } from "@/components/AppShell";
+import { SharedAccessCard } from "@/components/SharedAccessCard";
 import { StravaSettingsCard } from "@/components/StravaSettingsCard";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +26,7 @@ export default async function SettingsPage({
 }) {
   const owner = await requireOwner();
   await ensureLocalSchema();
-  const [params, stravaConn, activeGearRows] = await Promise.all([
+  const [params, stravaConn, activeGearRows, invitedUsersList] = await Promise.all([
     searchParams,
     getStravaConnection(),
     db
@@ -36,6 +38,7 @@ export default async function SettingsPage({
       })
       .from(equipment)
       .where(eq(equipment.retired, false)),
+    getInvitedUsersList(),
   ]);
 
   const stravaBanner =
@@ -99,6 +102,9 @@ export default async function SettingsPage({
             readiness.
           </p>
         </div>
+
+        {/* Shared Read-Only Access */}
+        <SharedAccessCard users={invitedUsersList} />
 
         {/* Strava Automatic Import */}
         <StravaSettingsCard

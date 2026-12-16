@@ -1,3 +1,5 @@
+export type UserRole = "owner" | "viewer";
+
 /**
  * Development-only authentication bypass helper.
  *
@@ -13,6 +15,17 @@ export function isDevAuthBypassEnabled(): boolean {
     return false;
   }
   return true;
+}
+
+/**
+ * Allows previewing the read-only viewer experience locally by setting DEV_VIEW_AS="viewer"
+ * alongside DEV_BYPASS_AUTH="true" in local development.
+ */
+export function getDevBypassRole(): UserRole {
+  if (isDevAuthBypassEnabled() && process.env.DEV_VIEW_AS?.trim().toLowerCase() === "viewer") {
+    return "viewer";
+  }
+  return "owner";
 }
 
 export function isAllowedOwnerEmail(email: string | null | undefined): boolean {

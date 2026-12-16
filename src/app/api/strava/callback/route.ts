@@ -1,13 +1,16 @@
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
-import { requireOwnerApi } from "@/lib/require-owner";
+import { requireOwnerApiStatus } from "@/lib/require-owner";
 import { timingSafeMatch } from "@/lib/security";
 import { exchangeStravaCode } from "@/lib/strava";
 
 export async function GET(request: NextRequest) {
-  const owner = await requireOwnerApi();
-  if (!owner) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const authz = await requireOwnerApiStatus();
+  if (!authz.ok) {
+    return NextResponse.json(
+      { error: authz.status === 403 ? "Forbidden" : "Unauthorized" },
+      { status: authz.status }
+    );
   }
 
   const origin = request.nextUrl.origin;

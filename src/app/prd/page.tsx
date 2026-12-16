@@ -6,7 +6,7 @@ export const dynamic = "force-static";
 
 export const metadata: Metadata = {
   title: "Product Requirements Document — StrideLog",
-  description: "Product Requirements Document and System Architecture for StrideLog v1.1.0.",
+  description: "Product Requirements Document and System Architecture for StrideLog v1.2.0.",
   robots: { index: false, follow: false },
 };
 
@@ -25,7 +25,7 @@ const ARCHITECTURE_MERMAID = `flowchart TB
     end
 
     subgraph Vercel["Vercel Serverless Hosting (Next.js 15)"]
-        MW["Edge / App Middleware\\n(Auth.js JWT Check + Owner Allowlist)"]
+        MW["Edge Middleware (auth.config.ts)\\n(JWT Role Check + Owner-Only Path Gate)"]
         RSC["Server Components & Pages\\n(/, /calendar, /log, /reports,\\n/map, /equipment, /courses,\\n/people, /settings, /workouts)"]
         Actions["Server Actions (actions.ts)\\n(Zod Validation + Atomic Writes)"]
         ExportAPI["Export Route Handlers\\n(/api/export, /api/reports/export)"]
@@ -72,7 +72,14 @@ const ER_MERMAID = `erDiagram
     workouts ||--o| body_weights : "workout_id (cascade)"
     workouts ||--o| workout_routes : "workout_id (cascade)"
     workouts ||--o{ workout_people : "workout_id (cascade)"
-    people ||--o{ workout_people : "person_id (cascade)"`;
+    people ||--o{ workout_people : "person_id (cascade)"
+    invited_users {
+        uuid id PK
+        text email UK
+        text role
+        text google_sub UK
+        text status
+    }`;
 
 const TOC = [
   { id: "summary", label: "1. Vision" },
@@ -107,7 +114,7 @@ export default function PrdPage() {
                 StrideLog PRD
               </span>
               <span className="rounded-md bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 tabular-nums">
-                v1.1.0
+                v1.2.0
               </span>
             </div>
           </div>
@@ -149,7 +156,7 @@ export default function PrdPage() {
                 Product &amp; Version
               </div>
               <div className="font-semibold text-slate-800 mt-0.5">
-                StrideLog v1.1.0 (Production Baseline)
+                StrideLog v1.2.0 (Production Baseline)
               </div>
             </div>
             <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
@@ -191,8 +198,8 @@ export default function PrdPage() {
                 body: "Every workout, split, shoe, course, race placement, body weight, GPS polyline, and health metric lives in standard PostgreSQL and exports anytime as JSON or CSV.",
               },
               {
-                title: "Privacy by Default",
-                body: "Locked to a single verified Google account via OAuth 2.0 allowlisting and optional immutable Google Subject (sub) pinning, with search-engine indexing disabled globally.",
+                title: "Privacy by Default & Scoped Sharing",
+                body: "Owned by a single verified Google account with optional invite-only read-only viewer accounts (invited_users). Viewers cannot edit data, export CSV/JSON, or see Body Weight and Apple Health metrics.",
               },
               {
                 title: "Zero-Cost Cloud Operation",
@@ -220,28 +227,39 @@ export default function PrdPage() {
             2. Target Audience &amp; User Personas
           </h2>
           <p className="text-sm text-slate-700 leading-relaxed">
-            StrideLog is intentionally designed for a <strong>single primary persona</strong>{" "}
-            (multi-tenancy is explicitly out of scope):
+            StrideLog serves <strong>two clearly separated roles</strong> (self-signup and
+            multi-tenant training logs remain out of scope):
           </p>
-          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 space-y-2 text-sm text-slate-700">
-            <div className="font-semibold text-slate-900">
-              Primary Persona — The Data-Conscious Endurance Athlete (Owner)
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 space-y-2 text-sm text-slate-700">
+              <div className="font-semibold text-slate-900">
+                Primary Persona — Endurance Athlete (Owner)
+              </div>
+              <ul className="list-disc list-inside space-y-1 text-xs text-slate-600">
+                <li>
+                  Logs multi-sport sessions alongside body weight and Apple Health recovery signals.
+                </li>
+                <li>
+                  Tracks 450-mile shoe wear, compares YoY mileage, analyzes pace/HR efficiency, and
+                  controls Strava sync, backups, and viewer invitations.
+                </li>
+              </ul>
             </div>
-            <ul className="list-disc list-inside space-y-1 text-xs sm:text-sm text-slate-600">
-              <li>
-                Logs running, cycling, swimming, walking, strength, HIIT, stair-stepper, and
-                elliptical sessions alongside body weight and Apple Health recovery signals.
-              </li>
-              <li>
-                Tracks shoe wear toward 450-mile retirement thresholds, compares season-over-season
-                mileage, analyzes pace-to-heart-rate aerobic efficiency, and preserves a
-                multi-decade archive without ads or platform shutdown risk.
-              </li>
-              <li>
-                Expects automatic real-time sync from Strava after finishing a workout, with full
-                manual editing control afterward.
-              </li>
-            </ul>
+            <div className="rounded-xl border border-sky-200/80 bg-sky-50/40 p-4 space-y-2 text-sm text-slate-700">
+              <div className="font-semibold text-slate-900">
+                Secondary Persona — Invited Read-Only Viewer
+              </div>
+              <ul className="list-disc list-inside space-y-1 text-xs text-slate-600">
+                <li>
+                  Signs in with an invited Google account to browse workouts, calendar, maps, gear,
+                  courses, people, and Report Builder / Training Trends in read-only mode.
+                </li>
+                <li>
+                  Never sees Body Weight, Apple Health telemetry, Settings, or CSV/JSON exports, and
+                  can be revoked instantaneously.
+                </li>
+              </ul>
+            </div>
           </div>
         </section>
 
@@ -336,7 +354,7 @@ export default function PrdPage() {
               <text x="36" y="178" fontSize="11" fontWeight="700" fill="#34d399">VERCEL SERVERLESS HOSTING (NEXT.JS 15 APP ROUTER)</text>
 
               <rect x="36" y="190" width="408" height="40" rx="8" fill="#1e293b" stroke="#10b981" strokeWidth="1.2" />
-              <text x="240" y="214" textAnchor="middle" fontSize="11" fontWeight="700" fill="#f8fafc">Auth.js Middleware (JWT + Single-Owner Email / Sub Allowlist)</text>
+              <text x="240" y="214" textAnchor="middle" fontSize="11" fontWeight="700" fill="#f8fafc">Edge Auth.js Middleware (JWT Role + Owner-Only Route Gate)</text>
 
               <rect x="36" y="244" width="196" height="54" rx="8" fill="#1e293b" stroke="#475569" strokeWidth="1.2" />
               <text x="134" y="266" textAnchor="middle" fontSize="11" fontWeight="700" fill="#ffffff">Server Components &amp; Pages</text>
@@ -421,11 +439,16 @@ export default function PrdPage() {
             <h3 className="text-sm font-bold text-slate-900">Key Architectural Decisions</h3>
             <ul className="list-disc list-inside space-y-1.5 text-xs sm:text-sm text-slate-600">
               <li>
-                <strong>Defense-in-Depth Authorization:</strong>{" "}
+                <strong>Defense-in-Depth RBAC &amp; Edge/Node Auth Split:</strong>{" "}
                 <code className="font-mono text-xs bg-slate-100 px-1 rounded">src/middleware.ts</code>{" "}
-                gates all non-public routes, while every Server Component, Server Action, and
-                private API route independently verifies{" "}
-                <code className="font-mono text-xs bg-slate-100 px-1 rounded">requireOwner()</code>.
+                uses Edge-safe{" "}
+                <code className="font-mono text-xs bg-slate-100 px-1 rounded">src/auth.config.ts</code>{" "}
+                to enforce JWT roles at the edge, while Node-side{" "}
+                <code className="font-mono text-xs bg-slate-100 px-1 rounded">src/auth.ts</code>{" "}
+                and request-memoized{" "}
+                <code className="font-mono text-xs bg-slate-100 px-1 rounded">requireViewer()</code> /{" "}
+                <code className="font-mono text-xs bg-slate-100 px-1 rounded">requireOwner()</code>{" "}
+                enforce live DB revocation and redact private fields.
               </li>
               <li>
                 <strong>Stateless HTTP + Atomic Batches on Neon:</strong> Multi-table mutations
@@ -465,23 +488,35 @@ export default function PrdPage() {
                 <tbody className="divide-y divide-slate-100 text-slate-700">
                   <tr>
                     <td className="py-2.5 px-3 font-mono font-semibold">AUTH-1</td>
-                    <td className="py-2.5 px-3 font-medium">Owner-only Google OAuth 2.0</td>
+                    <td className="py-2.5 px-3 font-medium">Owner + invited viewer OAuth</td>
                     <td className="py-2.5 px-3">
-                      Verified email must match <code className="font-mono">ALLOWED_GOOGLE_EMAIL</code>; optional immutable{" "}
-                      <code className="font-mono">ALLOWED_GOOGLE_SUB</code> pinning.
+                      Owner matches <code className="font-mono">ALLOWED_GOOGLE_EMAIL</code> (+ optional{" "}
+                      <code className="font-mono">ALLOWED_GOOGLE_SUB</code>); invited viewers match{" "}
+                      <code className="font-mono">invited_users</code> with immutable{" "}
+                      <code className="font-mono">google_sub</code> pinned on first sign-in.
                     </td>
                   </tr>
                   <tr>
                     <td className="py-2.5 px-3 font-mono font-semibold">AUTH-2</td>
-                    <td className="py-2.5 px-3 font-medium">Dev-only bypass guard</td>
+                    <td className="py-2.5 px-3 font-medium">Dev-only bypass &amp; preview</td>
                     <td className="py-2.5 px-3">
                       <code className="font-mono">DEV_BYPASS_AUTH=&quot;true&quot;</code> requires{" "}
                       <code className="font-mono">NODE_ENV=development</code> and unset{" "}
-                      <code className="font-mono">AUTH_GOOGLE_ID</code>.
+                      <code className="font-mono">AUTH_GOOGLE_ID</code>; optional{" "}
+                      <code className="font-mono">DEV_VIEW_AS=&quot;viewer&quot;</code> previews read-only mode.
                     </td>
                   </tr>
                   <tr>
                     <td className="py-2.5 px-3 font-mono font-semibold">AUTH-3</td>
+                    <td className="py-2.5 px-3 font-medium">Role separation &amp; privacy</td>
+                    <td className="py-2.5 px-3">
+                      Viewers are blocked from <code className="font-mono">/settings</code>, workout
+                      create/edit, Server Actions, CSV/JSON exports, Body Weight, and the Apple Health
+                      tab; revoking a viewer takes effect immediately.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 px-3 font-mono font-semibold">AUTH-4</td>
                     <td className="py-2.5 px-3 font-medium">Safe redirects &amp; headers</td>
                     <td className="py-2.5 px-3">
                       Relative-only <code className="font-mono">callbackUrl</code>,{" "}
@@ -537,11 +572,12 @@ export default function PrdPage() {
                 ],
               },
               {
-                title: "4.7 Libraries & Strava / Backups",
+                title: "4.7 Libraries, Shared Access & Backups",
                 items: [
-                  "Gear & Shoes (/equipment), Race History & Courses (/courses), and People (/people) with inline edit, atomic merge, and delete confirmation.",
+                  "Gear & Shoes (/equipment), Race History & Courses (/courses), and People (/people) with owner inline edit, atomic merge, and delete confirmation (read-only for viewers).",
+                  "Shared Access in /settings: invite Google emails as read-only viewers, copy sign-in link, and instantly revoke/restore access.",
                   "Strava OAuth, real-time webhooks with 404 delete verification, 05:00 UTC daily cron backstop, manual-edit preservation, and clean token/webhook revoke on disconnect.",
-                  "Full 11-table JSON backup (excluding OAuth tokens) and RFC-4180 formula-safe CSV export.",
+                  "Owner-only 11-table JSON backup (excluding OAuth tokens) and RFC-4180 formula-safe CSV export.",
                 ],
               },
             ].map((mod) => (
@@ -564,7 +600,7 @@ export default function PrdPage() {
         <section id="data-model" className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm space-y-5 scroll-mt-20">
           <div className="flex items-center gap-2">
             <Database className="h-5 w-5 text-emerald-600" />
-            <h2 className="text-xl font-bold text-slate-900">5. Data Model (12 PostgreSQL Tables)</h2>
+            <h2 className="text-xl font-bold text-slate-900">5. Data Model (13 PostgreSQL Tables)</h2>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 overflow-x-auto">
@@ -627,11 +663,14 @@ export default function PrdPage() {
               ))}
 
               {/* Standalone tables */}
-              <rect x="596" y="296" width="146" height="34" rx="7" fill="#fff1f2" stroke="#f43f5e" strokeWidth="1.2" />
-              <text x="669" y="317" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#9f1239">daily_health_metrics</text>
+              <rect x="596" y="296" width="96" height="34" rx="7" fill="#fff1f2" stroke="#f43f5e" strokeWidth="1.2" />
+              <text x="644" y="317" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="#9f1239">daily_health</text>
 
-              <rect x="754" y="296" width="146" height="34" rx="7" fill="#fff7ed" stroke="#f97316" strokeWidth="1.2" />
-              <text x="827" y="317" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#9a3412">strava_connections</text>
+              <rect x="700" y="296" width="96" height="34" rx="7" fill="#fff7ed" stroke="#f97316" strokeWidth="1.2" />
+              <text x="748" y="317" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="#9a3412">strava_conn</text>
+
+              <rect x="804" y="296" width="96" height="34" rx="7" fill="#f0f9ff" stroke="#0284c7" strokeWidth="1.2" />
+              <text x="852" y="317" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="#075985">invited_users</text>
 
               {/* Left connectors */}
               <line x1="210" y1="75" x2="290" y2="115" stroke="#0284c7" strokeWidth="1.4" />
@@ -682,9 +721,11 @@ export default function PrdPage() {
                 <tr>
                   <td className="py-2.5 px-3 font-semibold whitespace-nowrap">Security</td>
                   <td className="py-2.5 px-3">
-                    Single-owner Google OAuth 2.0 + allowlist; constant-time webhook/cron/OAuth
-                    comparisons; Strava 404 verification before webhook deletes; parameterized SQL;
-                    URL sanitization; CSV formula neutralization; strict CSP &amp; HSTS.
+                    Owner + invited viewer Google OAuth 2.0 (with <code className="font-mono">google_sub</code>{" "}
+                    pinning &amp; instant DB revocation); Edge + Node RBAC; viewer redaction of Body
+                    Weight, Apple Health, and CSV/JSON exports; constant-time webhook/cron/OAuth
+                    checks; Strava 404 verification before webhook deletes; parameterized SQL; CSP
+                    &amp; HSTS.
                   </td>
                 </tr>
                 <tr>
@@ -716,15 +757,15 @@ export default function PrdPage() {
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-2">
               <h3 className="text-sm font-semibold text-slate-900">Constraints &amp; Assumptions</h3>
               <ul className="list-disc list-inside space-y-1 text-xs text-slate-600">
-                <li>Single-owner deployment; no RBAC, multi-tenancy, or public profile URLs.</li>
+                <li>Single archive owner + invited read-only viewers; no self-signup or public URLs.</li>
                 <li>Strava API v3 rate limits: 100 requests / 15 min, 1,000 requests / day.</li>
-                <li>OpenStreetMap &amp; Esri public tile layers sized for personal private traffic.</li>
+                <li>OpenStreetMap &amp; Esri public tile layers sized for personal &amp; small-circle traffic.</li>
               </ul>
             </div>
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-2">
-              <h3 className="text-sm font-semibold text-slate-900">Out of Scope (v1.1)</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Out of Scope (v1.2)</h3>
               <ul className="list-disc list-inside space-y-1 text-xs text-slate-600">
-                <li>Multi-user accounts, social feeds, kudos, or public sharing links.</li>
+                <li>Multi-tenant training logs, self-service public signup, or social feeds.</li>
                 <li>Live Garmin Connect or HealthKit API sync (Apple Health is offline-imported).</li>
                 <li>Training plan builders or native iOS/Android mobile apps.</li>
               </ul>
@@ -764,7 +805,7 @@ export default function PrdPage() {
         </section>
 
         <footer className="pt-2 pb-6 flex items-center justify-between text-xs text-slate-400">
-          <span>StrideLog v1.1.0 · Static Product Requirements Document</span>
+          <span>StrideLog v1.2.0 · Static Product Requirements Document</span>
           <Link href="/" className="font-medium text-emerald-700 hover:underline">
             Return to Dashboard →
           </Link>

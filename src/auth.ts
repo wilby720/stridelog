@@ -1,28 +1,14 @@
 import NextAuth from "next-auth";
-import Google from "next-auth/providers/google";
+import { eq } from "drizzle-orm";
+import { authConfig } from "@/auth.config";
+import { db, ensureLocalSchema } from "@/db";
+import { invitedUsers } from "@/db/schema";
 import { isAllowedOwnerEmail, isAllowedOwnerSub } from "@/lib/auth-mode";
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  providers: [
-    Google({
-      clientId: process.env.AUTH_GOOGLE_ID || "unconfigured-google-client-id",
-      clientSecret: process.env.AUTH_GOOGLE_SECRET || "unconfigured-google-client-secret",
-      authorization: {
-        params: {
-          prompt: "select_account",
-        },
-      },
-    }),
-  ],
-  session: {
-    strategy: "jwt",
-    maxAge: 30 * 24 * 60 * 60, // 30 days
-  },
-  pages: {
-    signIn: "/signin",
-    error: "/signin",
-  },
+  ...authConfig,
   callbacks: {
+    ...authConfig.callbacks,
     async signIn({ account, profile }) {
       if (account?.provider !== "google") return false;
       const emailVerified = Boolean(
@@ -30,24 +16,45 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       );
       if (!emailVerified) return false;
 
-      const email = profile?.email;
-      if (!isAllowedOwnerEmail(email)) return false;
+      const email = profile?.email?.trim().toLowerCase();
+      if (!email) return false;
 
-      if (!isAllowedOwnerSub(account.providerAccountId)) return false;
+      // 1. Primary owner allowlist
+      if (isAllowedOwnerEmail(email)) {
+        return isAllowedOwnerSub(account.providerAccountId);
+      }
+
+      // 2. Invited read-only viewer check in database
+      await ensureLocalSchema();
+      const [invite] = await db
+        .select()
+        .from(invitedUsers)
+        .where(eq(invitedUsers.email, email))
+        .limit(1);
+
+      if (!invite || invite.status === "revoked") {
+        return false;
+      }
+
+      // Pin immutable Google subject ID on first sign-in to prevent recycled-email takeover
+      const providerSub = account.providerAccountId;
+      if (invite.googleSub && providerSub && invite.googleSub !== providerSub) {
+        return false;
+      }
+
+      const now = new Date();
+      await db
+        .update(invitedUsers)
+        .set({
+          status: "active",
+          googleSub: invite.googleSub ?? providerSub ?? null,
+          name: invite.name?.trim() ? invite.name : (profile?.name?.trim() || null),
+          acceptedAt: invite.acceptedAt ?? now,
+          lastSeenAt: now,
+        })
+        .where(eq(invitedUsers.id, invite.id));
 
       return true;
-    },
-    async jwt({ token, account }) {
-      if (account?.providerAccountId) {
-        token.googleSub = account.providerAccountId;
-      }
-      return token;
-    },
-    async session({ session, token }) {
-      if (session.user && typeof token.googleSub === "string") {
-        (session.user as { googleSub?: string }).googleSub = token.googleSub;
-      }
-      return session;
     },
   },
 });

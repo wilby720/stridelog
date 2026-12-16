@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { ShieldCheck, Lock } from "lucide-react";
 import { signIn } from "@/auth";
-import { getAuthenticatedOwner } from "@/lib/require-owner";
+import { getAuthenticatedUser } from "@/lib/require-owner";
 import { sanitizeCallbackUrl } from "@/lib/security";
 
 export default async function SignInPage({
@@ -9,8 +9,8 @@ export default async function SignInPage({
 }: {
   searchParams: Promise<{ error?: string; callbackUrl?: string }>;
 }) {
-  const owner = await getAuthenticatedOwner();
-  if (owner) {
+  const user = await getAuthenticatedUser();
+  if (user) {
     redirect("/");
   }
 
@@ -32,14 +32,14 @@ export default async function SignInPage({
             <h1 className="text-xl font-semibold tracking-tight text-white">
               Personal Training Log
             </h1>
-            <p className="text-sm text-slate-400">Private archive · Owner access only</p>
+            <p className="text-sm text-slate-400">Private archive · Invite-only access</p>
           </div>
         </div>
 
         {error && (
           <div className="mb-6 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
             {error === "AccessDenied"
-              ? "Access denied. This Google account is not on the owner allowlist."
+              ? "Access denied. This Google account is not authorized or invited."
               : "Authentication failed. Please try signing in with your authorized Google account."}
           </div>
         )}
@@ -90,7 +90,7 @@ export default async function SignInPage({
 
         <div className="mt-6 flex items-center gap-2 text-xs text-slate-500">
           <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
-          <span>Protected by Google OAuth 2.0 + single-owner email allowlist.</span>
+          <span>Protected by Google OAuth 2.0 + invite-only access control.</span>
         </div>
       </div>
     </main>
