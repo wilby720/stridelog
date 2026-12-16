@@ -1,5 +1,6 @@
-import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
+import { revalidateTrainingViews } from "@/lib/revalidate";
+import { timingSafeMatch } from "@/lib/security";
 import { getStravaConnection, syncRecentStravaActivities } from "@/lib/strava";
 
 /**
@@ -12,8 +13,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "CRON_SECRET not configured" }, { status: 503 });
   }
 
-  const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${cronSecret}`) {
+  const authHeader = request.headers.get("authorization") ?? "";
+  if (!timingSafeMatch(authHeader, `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -23,10 +24,7 @@ export async function GET(request: Request) {
   }
 
   const result = await syncRecentStravaActivities({ maxPages: 2 });
-  revalidatePath("/");
-  revalidatePath("/calendar");
-  revalidatePath("/log");
-  revalidatePath("/equipment");
+  revalidateTrainingViews();
 
   return NextResponse.json({ ok: true, ...result });
 }

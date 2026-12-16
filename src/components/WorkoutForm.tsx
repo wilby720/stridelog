@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2, Save, Users, X } from "lucide-react";
 import { saveWorkoutAction, type WorkoutPayload } from "@/app/actions";
@@ -31,12 +31,12 @@ export function WorkoutForm({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-
-  const today = new Date().toISOString().slice(0, 10);
+  const nextRowKeyRef = useRef(0);
+  const makeRowKey = () => `row_${++nextRowKeyRef.current}`;
 
   const [activityType, setActivityType] = useState(initial?.activityType || "Run");
   const [subtype, setSubtype] = useState(initial?.subtype || "Easy");
-  const [workoutDate, setWorkoutDate] = useState(initial?.workoutDate || today);
+  const [workoutDate, setWorkoutDate] = useState(initial?.workoutDate || "");
   const [distance, setDistance] = useState(initial?.distance || "");
   const [unit, setUnit] = useState(initial?.unit || "mi");
   const [duration, setDuration] = useState(initial?.duration || "");
@@ -66,9 +66,15 @@ export function WorkoutForm({
   const [genderSize, setGenderSize] = useState(initial?.genderSize || "");
   const [groupPlacement, setGroupPlacement] = useState(initial?.groupPlacement || "");
   const [groupSize, setGroupSize] = useState(initial?.groupSize || "");
+  const [groupMinAge, setGroupMinAge] = useState(initial?.groupMinAge || "");
+  const [groupMaxAge, setGroupMaxAge] = useState(initial?.groupMaxAge || "");
 
-  const [intervals, setIntervals] = useState(initial?.intervals || []);
-  const [exercises, setExercises] = useState(initial?.exercises || []);
+  const [intervals, setIntervals] = useState(() =>
+    (initial?.intervals || []).map((iv) => ({ ...iv, _key: makeRowKey() }))
+  );
+  const [exercises, setExercises] = useState(() =>
+    (initial?.exercises || []).map((ex) => ({ ...ex, _key: makeRowKey() }))
+  );
 
   // Live pace preview
   const distNum = Number(distance);
@@ -78,7 +84,9 @@ export function WorkoutForm({
       ? formatPace(activityType, toMeters(distNum, normalizeUnit(unit)), durSec)
       : "—";
 
-  const subtypes = ACTIVITY_SUBTYPES[activityType] ?? ["Default"];
+  const baseSubtypes = ACTIVITY_SUBTYPES[activityType] ?? ["Default"];
+  const subtypes =
+    subtype && !baseSubtypes.includes(subtype) ? [subtype, ...baseSubtypes] : baseSubtypes;
   const activeGear = options.equipment.filter((e) => !e.retired);
   const retiredGear = options.equipment.filter((e) => e.retired);
 
@@ -179,8 +187,10 @@ export function WorkoutForm({
           genderSize,
           groupPlacement,
           groupSize,
-          intervals,
-          exercises,
+          groupMinAge,
+          groupMaxAge,
+          intervals: intervals.map(({ _key: _unused, ...rest }) => rest),
+          exercises: exercises.map(({ _key: _unused, ...rest }) => rest),
         });
         router.push(`/workouts/${res.id}`);
       } catch (err) {
@@ -592,10 +602,15 @@ export function WorkoutForm({
       </section>
 
       {/* Race Placement (auto-shown when subtype === Race or has placement data) */}
-      {(subtype === "Race" || fieldPlacement || genderPlacement || groupPlacement) && (
+      {(subtype === "Race" ||
+        fieldPlacement ||
+        genderPlacement ||
+        groupPlacement ||
+        groupMinAge ||
+        groupMaxAge) && (
         <section className="rounded-2xl border border-amber-200 bg-amber-50/40 p-6 shadow-sm space-y-4">
           <h2 className="text-base font-semibold text-slate-900">Race Placement</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-[11px] font-semibold text-slate-500 mb-1">
                 Overall Place
@@ -662,6 +677,34 @@ export function WorkoutForm({
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm tabular-nums"
               />
             </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                Age Group Min
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="120"
+                value={groupMinAge}
+                onChange={(e) => setGroupMinAge(e.target.value)}
+                placeholder="e.g. 40"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                Age Group Max
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="120"
+                value={groupMaxAge}
+                onChange={(e) => setGroupMaxAge(e.target.value)}
+                placeholder="e.g. 44"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm tabular-nums"
+              />
+            </div>
           </div>
         </section>
       )}
@@ -687,6 +730,7 @@ export function WorkoutForm({
                 setIntervals((prev) => [
                   ...prev,
                   {
+                    _key: makeRowKey(),
                     intervalType: "Interval",
                     distance: "",
                     unit: "mi",
@@ -707,16 +751,18 @@ export function WorkoutForm({
 
         {intervals.length > 0 && (
           <div className="space-y-2">
-            {intervals.map((iv, idx) => (
+            {intervals.map((iv) => (
               <div
-                key={idx}
-                className="grid grid-cols-2 sm:grid-cols-7 gap-2 items-center bg-slate-50 p-2.5 rounded-xl border border-slate-200/70"
+                key={iv._key}
+                className="grid grid-cols-2 sm:grid-cols-8 gap-2 items-center bg-slate-50 p-2.5 rounded-xl border border-slate-200/70"
               >
                 <select
                   value={iv.intervalType}
                   onChange={(e) =>
                     setIntervals((prev) =>
-                      prev.map((row, i) => (i === idx ? { ...row, intervalType: e.target.value } : row))
+                      prev.map((row) =>
+                        row._key === iv._key ? { ...row, intervalType: e.target.value } : row
+                      )
                     )
                   }
                   className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
@@ -731,7 +777,9 @@ export function WorkoutForm({
                   value={iv.distance}
                   onChange={(e) =>
                     setIntervals((prev) =>
-                      prev.map((row, i) => (i === idx ? { ...row, distance: e.target.value } : row))
+                      prev.map((row) =>
+                        row._key === iv._key ? { ...row, distance: e.target.value } : row
+                      )
                     )
                   }
                   placeholder="Dist"
@@ -741,7 +789,9 @@ export function WorkoutForm({
                   value={iv.unit}
                   onChange={(e) =>
                     setIntervals((prev) =>
-                      prev.map((row, i) => (i === idx ? { ...row, unit: e.target.value } : row))
+                      prev.map((row) =>
+                        row._key === iv._key ? { ...row, unit: e.target.value } : row
+                      )
                     )
                   }
                   className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
@@ -756,7 +806,9 @@ export function WorkoutForm({
                   value={iv.duration}
                   onChange={(e) =>
                     setIntervals((prev) =>
-                      prev.map((row, i) => (i === idx ? { ...row, duration: e.target.value } : row))
+                      prev.map((row) =>
+                        row._key === iv._key ? { ...row, duration: e.target.value } : row
+                      )
                     )
                   }
                   placeholder="Time (MM:SS)"
@@ -767,10 +819,25 @@ export function WorkoutForm({
                   value={iv.avgHr}
                   onChange={(e) =>
                     setIntervals((prev) =>
-                      prev.map((row, i) => (i === idx ? { ...row, avgHr: e.target.value } : row))
+                      prev.map((row) =>
+                        row._key === iv._key ? { ...row, avgHr: e.target.value } : row
+                      )
                     )
                   }
                   placeholder="Avg HR"
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs tabular-nums"
+                />
+                <input
+                  type="number"
+                  value={iv.maxHr}
+                  onChange={(e) =>
+                    setIntervals((prev) =>
+                      prev.map((row) =>
+                        row._key === iv._key ? { ...row, maxHr: e.target.value } : row
+                      )
+                    )
+                  }
+                  placeholder="Max HR"
                   className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs tabular-nums"
                 />
                 <input
@@ -778,7 +845,9 @@ export function WorkoutForm({
                   value={iv.notes}
                   onChange={(e) =>
                     setIntervals((prev) =>
-                      prev.map((row, i) => (i === idx ? { ...row, notes: e.target.value } : row))
+                      prev.map((row) =>
+                        row._key === iv._key ? { ...row, notes: e.target.value } : row
+                      )
                     )
                   }
                   placeholder="Note"
@@ -786,7 +855,8 @@ export function WorkoutForm({
                 />
                 <button
                   type="button"
-                  onClick={() => setIntervals((prev) => prev.filter((_, i) => i !== idx))}
+                  onClick={() => setIntervals((prev) => prev.filter((row) => row._key !== iv._key))}
+                  aria-label="Remove split"
                   className="justify-self-end p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -810,7 +880,7 @@ export function WorkoutForm({
               onClick={() =>
                 setExercises((prev) => [
                   ...prev,
-                  { name: "", sets: "", reps: "", weightLbs: "", notes: "" },
+                  { _key: makeRowKey(), name: "", sets: "", reps: "", weightLbs: "", notes: "" },
                 ])
               }
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
@@ -819,17 +889,19 @@ export function WorkoutForm({
               Add Exercise
             </button>
           </div>
-          {exercises.map((ex, idx) => (
+          {exercises.map((ex) => (
             <div
-              key={idx}
-              className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-center bg-slate-50 p-2.5 rounded-xl border border-slate-200/70"
+              key={ex._key}
+              className="grid grid-cols-2 sm:grid-cols-7 gap-2 items-center bg-slate-50 p-2.5 rounded-xl border border-slate-200/70"
             >
               <input
                 type="text"
                 value={ex.name}
                 onChange={(e) =>
                   setExercises((prev) =>
-                    prev.map((row, i) => (i === idx ? { ...row, name: e.target.value } : row))
+                    prev.map((row) =>
+                      row._key === ex._key ? { ...row, name: e.target.value } : row
+                    )
                   )
                 }
                 placeholder="Exercise name"
@@ -840,7 +912,9 @@ export function WorkoutForm({
                 value={ex.sets}
                 onChange={(e) =>
                   setExercises((prev) =>
-                    prev.map((row, i) => (i === idx ? { ...row, sets: e.target.value } : row))
+                    prev.map((row) =>
+                      row._key === ex._key ? { ...row, sets: e.target.value } : row
+                    )
                   )
                 }
                 placeholder="Sets"
@@ -851,7 +925,9 @@ export function WorkoutForm({
                 value={ex.reps}
                 onChange={(e) =>
                   setExercises((prev) =>
-                    prev.map((row, i) => (i === idx ? { ...row, reps: e.target.value } : row))
+                    prev.map((row) =>
+                      row._key === ex._key ? { ...row, reps: e.target.value } : row
+                    )
                   )
                 }
                 placeholder="Reps"
@@ -863,15 +939,31 @@ export function WorkoutForm({
                 value={ex.weightLbs}
                 onChange={(e) =>
                   setExercises((prev) =>
-                    prev.map((row, i) => (i === idx ? { ...row, weightLbs: e.target.value } : row))
+                    prev.map((row) =>
+                      row._key === ex._key ? { ...row, weightLbs: e.target.value } : row
+                    )
                   )
                 }
                 placeholder="Weight (lbs)"
                 className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs tabular-nums"
               />
+              <input
+                type="text"
+                value={ex.notes}
+                onChange={(e) =>
+                  setExercises((prev) =>
+                    prev.map((row) =>
+                      row._key === ex._key ? { ...row, notes: e.target.value } : row
+                    )
+                  )
+                }
+                placeholder="Note"
+                className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
+              />
               <button
                 type="button"
-                onClick={() => setExercises((prev) => prev.filter((_, i) => i !== idx))}
+                onClick={() => setExercises((prev) => prev.filter((row) => row._key !== ex._key))}
+                aria-label="Remove exercise"
                 className="justify-self-end p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
               >
                 <Trash2 className="h-4 w-4" />
@@ -885,7 +977,7 @@ export function WorkoutForm({
       <div className="flex items-center justify-end gap-3">
         <button
           type="button"
-          onClick={() => router.back()}
+          onClick={() => router.push(initial?.id ? `/workouts/${initial.id}` : "/log")}
           className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
         >
           Cancel

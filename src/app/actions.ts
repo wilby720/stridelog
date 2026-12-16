@@ -1,10 +1,10 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import crypto from "node:crypto";
 import { redirect } from "next/navigation";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, ensureLocalSchema } from "@/db";
+import { db, ensureLocalSchema, runAtomicBatch, type AtomicBatchItem } from "@/db";
 import {
   bodyWeights,
   courses,
@@ -17,8 +17,12 @@ import {
   workoutPeople,
   workouts,
 } from "@/db/schema";
+import { isValidIsoDate, isValidUuid } from "@/lib/dates";
 import { requireOwner } from "@/lib/require-owner";
+import { revalidateTrainingViews } from "@/lib/revalidate";
+import { sanitizeHttpUrl } from "@/lib/security";
 import {
+  disconnectAndDeauthorizeStrava,
   getStravaConnection,
   registerStravaWebhook,
   syncRecentStravaActivities,
@@ -29,6 +33,26 @@ import {
   toMeters,
   MILE_METERS,
 } from "@/lib/units";
+
+const optionalUuidString = z
+  .string()
+  .optional()
+  .default("")
+  .refine((v) => v.trim() === "" || isValidUuid(v.trim()), {
+    message: "Invalid identifier.",
+  });
+
+const validIsoDateSchema = z
+  .string()
+  .refine((v) => isValidIsoDate(v), { message: "Please enter a valid calendar date (YYYY-MM-DD)." });
+
+const optionalIsoDateSchema = z
+  .string()
+  .optional()
+  .default("")
+  .refine((v) => v.trim() === "" || isValidIsoDate(v.trim()), {
+    message: "Please enter a valid calendar date (YYYY-MM-DD).",
+  });
 
 const intervalInputSchema = z.object({
   intervalType: z.string().min(1).default("Interval"),
@@ -50,7 +74,7 @@ const exerciseInputSchema = z.object({
 
 const workoutPayloadSchema = z.object({
   id: z.string().uuid().optional(),
-  workoutDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  workoutDate: validIsoDateSchema,
   activityType: z.string().min(1),
   subtype: z.string().optional().nullable(),
   distance: z.string().optional().default(""),
@@ -64,9 +88,9 @@ const workoutPayloadSchema = z.object({
   excludeFromPr: z.boolean().optional().default(false),
   tempF: z.string().optional().default(""),
   weatherConditions: z.array(z.string()).optional().default([]),
-  courseId: z.string().optional().default(""),
+  courseId: optionalUuidString,
   newCourseName: z.string().optional().default(""),
-  equipmentId: z.string().optional().default(""),
+  equipmentId: optionalUuidString,
   bodyWeightLbs: z.string().optional().default(""),
   companions: z.array(z.string()).optional().default([]),
   intervalGroupName: z.string().optional().default(""),
@@ -78,6 +102,8 @@ const workoutPayloadSchema = z.object({
   genderSize: z.string().optional().default(""),
   groupPlacement: z.string().optional().default(""),
   groupSize: z.string().optional().default(""),
+  groupMinAge: z.string().optional().default(""),
+  groupMaxAge: z.string().optional().default(""),
   intervals: z.array(intervalInputSchema).optional().default([]),
   exercises: z.array(exerciseInputSchema).optional().default([]),
 });
@@ -96,28 +122,77 @@ function parseOptionalFloat(s?: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function assertRange(
+  val: number | null,
+  min: number,
+  max: number,
+  label: string
+): number | null {
+  if (val == null) return null;
+  if (val < min || val > max) {
+    throw new Error(`${label} must be between ${min} and ${max}.`);
+  }
+  return val;
+}
+
 export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: string }> {
   await requireOwner();
   await ensureLocalSchema();
 
   const data = workoutPayloadSchema.parse(raw);
 
-  // Resolve or create course
-  let resolvedCourseId: string | null = data.courseId.trim() || null;
-  if (!resolvedCourseId && data.newCourseName.trim()) {
-    const [createdCourse] = await db
-      .insert(courses)
-      .values({ name: data.newCourseName.trim() })
-      .returning({ id: courses.id });
-    resolvedCourseId = createdCourse.id;
+  const rawUrl = data.externalUrl.trim();
+  const safeExternalUrl = rawUrl ? sanitizeHttpUrl(rawUrl) : null;
+  if (rawUrl && !safeExternalUrl) {
+    throw new Error("External link must be a valid http:// or https:// URL.");
   }
 
-  const distNum = parseOptionalFloat(data.distance);
+  // If editing, verify the workout exists and preserve its original sourceChannel
+  let preservedSourceChannel = "web";
+  if (data.id) {
+    const [existingWorkout] = await db
+      .select({ id: workouts.id, sourceChannel: workouts.sourceChannel })
+      .from(workouts)
+      .where(eq(workouts.id, data.id))
+      .limit(1);
+    if (!existingWorkout) {
+      throw new Error("Workout not found.");
+    }
+    preservedSourceChannel = existingWorkout.sourceChannel ?? "web";
+  }
+
+  // Resolve existing course or prepare a new course (case-insensitive dedupe)
+  let resolvedCourseId: string | null = data.courseId.trim() || null;
+  let newCourseToInsert: { id: string; name: string } | null = null;
+  if (!resolvedCourseId && data.newCourseName.trim()) {
+    const cleanedCourseName = data.newCourseName.replace(/\s+/g, " ").trim();
+    const [existingCourse] = await db
+      .select({ id: courses.id })
+      .from(courses)
+      .where(sql`lower(btrim(${courses.name})) = lower(${cleanedCourseName})`)
+      .limit(1);
+    if (existingCourse) {
+      resolvedCourseId = existingCourse.id;
+    } else {
+      resolvedCourseId = crypto.randomUUID();
+      newCourseToInsert = { id: resolvedCourseId, name: cleanedCourseName };
+    }
+  }
+
+  const distNum = assertRange(parseOptionalFloat(data.distance), 0, 100000, "Distance");
   const unit = normalizeUnit(data.unit);
   const distanceM = distNum != null ? toMeters(distNum, unit) : null;
   const displayDistance = distNum != null ? String(distNum) : null;
   const displayUnit = distNum != null ? unit : null;
   const durationSec = parseDurationToSeconds(data.duration);
+
+  const avgHr = assertRange(parseOptionalInt(data.avgHr), 20, 260, "Avg HR");
+  const maxHr = assertRange(parseOptionalInt(data.maxHr), 20, 260, "Max HR");
+  const restHr = assertRange(parseOptionalInt(data.restHr), 20, 200, "Rest HR");
+  const effort = assertRange(parseOptionalInt(data.effort), 1, 10, "Effort");
+  const quality = assertRange(parseOptionalInt(data.quality), 1, 10, "Quality");
+  const tempVal = assertRange(parseOptionalFloat(data.tempF), -100, 160, "Temperature");
+  const bw = assertRange(parseOptionalFloat(data.bodyWeightLbs), 0, 1000, "Body weight");
 
   // Normalize & deduplicate companion names case-insensitively
   const seenCompanions = new Set<string>();
@@ -132,49 +207,8 @@ export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: stri
     }
   }
 
-  const workoutValues = {
-    workoutDate: data.workoutDate,
-    activityType: data.activityType,
-    subtype: data.subtype?.trim() || null,
-    distanceM,
-    displayDistance,
-    displayUnit,
-    durationSec,
-    avgHr: parseOptionalInt(data.avgHr),
-    maxHr: parseOptionalInt(data.maxHr),
-    restHr: parseOptionalInt(data.restHr),
-    effort: parseOptionalInt(data.effort),
-    quality: parseOptionalInt(data.quality),
-    excludeFromPr: data.excludeFromPr,
-    tempF: parseOptionalFloat(data.tempF) != null ? String(parseOptionalFloat(data.tempF)) : null,
-    weatherConditions: data.weatherConditions.length > 0 ? data.weatherConditions : null,
-    intervalGroupName: data.intervalGroupName.trim() || null,
-    courseId: resolvedCourseId,
-    equipmentId: data.equipmentId.trim() || null,
-    notes: data.notes.trim() || null,
-    externalUrl: data.externalUrl.trim() || null,
-    sourceChannel: "web",
-    updatedAt: new Date(),
-  };
-
-  let workoutId: string;
-  if (data.id) {
-    workoutId = data.id;
-    await db.update(workouts).set(workoutValues).where(eq(workouts.id, workoutId));
-    await db.delete(workoutIntervals).where(eq(workoutIntervals.workoutId, workoutId));
-    await db.delete(workoutExercises).where(eq(workoutExercises.workoutId, workoutId));
-    await db.delete(workoutPeople).where(eq(workoutPeople.workoutId, workoutId));
-    await db.delete(raceResults).where(eq(raceResults.workoutId, workoutId));
-    await db.delete(bodyWeights).where(eq(bodyWeights.workoutId, workoutId));
-  } else {
-    const [inserted] = await db
-      .insert(workouts)
-      .values(workoutValues)
-      .returning({ id: workouts.id });
-    workoutId = inserted.id;
-  }
-
-  // Tagged people (upsert canonical records, then link via workout_people)
+  // Upsert canonical people records before the atomic workout transaction
+  let resolvedPersonIds: string[] = [];
   if (normalizedCompanions.length > 0) {
     await db
       .insert(people)
@@ -190,92 +224,149 @@ export async function saveWorkoutAction(raw: WorkoutPayload): Promise<{ id: stri
           normalizedCompanions.map((p) => p.normalizedName)
         )
       );
-
-    if (resolvedPeople.length > 0) {
-      await db
-        .insert(workoutPeople)
-        .values(resolvedPeople.map((p) => ({ workoutId, personId: p.id })))
-        .onConflictDoNothing();
-    }
+    resolvedPersonIds = resolvedPeople.map((p) => p.id);
   }
 
-  // Intervals
-  const validIntervals = data.intervals.filter(
-    (iv) => iv.distance.trim() || iv.duration.trim() || iv.notes.trim()
-  );
-  if (validIntervals.length > 0) {
-    await db.insert(workoutIntervals).values(
-      validIntervals.map((iv, idx) => {
-        const dNum = parseOptionalFloat(iv.distance);
-        const ivUnit = normalizeUnit(iv.unit);
-        return {
-          workoutId,
-          seqOrder: idx + 1,
-          intervalType: iv.intervalType || "Interval",
-          distanceM: dNum != null ? toMeters(dNum, ivUnit) : null,
-          displayDistance: dNum != null ? String(dNum) : null,
-          displayUnit: dNum != null ? ivUnit : null,
-          durationSec: parseDurationToSeconds(iv.duration),
-          avgHr: parseOptionalInt(iv.avgHr),
-          maxHr: parseOptionalInt(iv.maxHr),
-          notes: iv.notes.trim() || null,
-        };
-      })
-    );
-  }
+  const workoutId = data.id ?? crypto.randomUUID();
 
-  // Strength Exercises
-  const validExercises = data.exercises.filter((ex) => ex.name.trim());
-  if (validExercises.length > 0) {
-    await db.insert(workoutExercises).values(
-      validExercises.map((ex, idx) => ({
+  const workoutValues = {
+    workoutDate: data.workoutDate,
+    activityType: data.activityType,
+    subtype: data.subtype?.trim() || null,
+    distanceM,
+    displayDistance,
+    displayUnit,
+    durationSec,
+    avgHr,
+    maxHr,
+    restHr,
+    effort,
+    quality,
+    excludeFromPr: data.excludeFromPr,
+    tempF: tempVal != null ? String(tempVal) : null,
+    weatherConditions: data.weatherConditions.length > 0 ? data.weatherConditions : null,
+    intervalGroupName: data.intervalGroupName.trim() || null,
+    courseId: resolvedCourseId,
+    equipmentId: data.equipmentId.trim() || null,
+    notes: data.notes.trim() || null,
+    externalUrl: safeExternalUrl,
+    sourceChannel: preservedSourceChannel,
+    updatedAt: new Date(),
+  };
+
+  const validIntervals = data.intervals
+    .filter((iv) => iv.distance.trim() || iv.duration.trim() || iv.notes.trim())
+    .map((iv, idx) => {
+      const dNum = parseOptionalFloat(iv.distance);
+      const ivUnit = normalizeUnit(iv.unit);
+      return {
+        workoutId,
+        seqOrder: idx + 1,
+        intervalType: iv.intervalType || "Interval",
+        distanceM: dNum != null ? toMeters(dNum, ivUnit) : null,
+        displayDistance: dNum != null ? String(dNum) : null,
+        displayUnit: dNum != null ? ivUnit : null,
+        durationSec: parseDurationToSeconds(iv.duration),
+        avgHr: parseOptionalInt(iv.avgHr),
+        maxHr: parseOptionalInt(iv.maxHr),
+        notes: iv.notes.trim() || null,
+      };
+    });
+
+  const validExercises = data.exercises
+    .filter((ex) => ex.name.trim())
+    .map((ex, idx) => {
+      const exWeight = assertRange(
+        parseOptionalFloat(ex.weightLbs),
+        0,
+        5000,
+        `Exercise weight (${ex.name.trim()})`
+      );
+      return {
         workoutId,
         seqOrder: idx + 1,
         name: ex.name.trim(),
         sets: parseOptionalInt(ex.sets),
         reps: parseOptionalInt(ex.reps),
-        weightLbs:
-          parseOptionalFloat(ex.weightLbs) != null
-            ? String(parseOptionalFloat(ex.weightLbs))
-            : null,
+        weightLbs: exWeight != null ? String(exWeight) : null,
         notes: ex.notes.trim() || null,
-      }))
-    );
-  }
+      };
+    });
 
-  // Race placement
   const fieldPlacement = parseOptionalInt(data.fieldPlacement);
   const genderPlacement = parseOptionalInt(data.genderPlacement);
   const groupPlacement = parseOptionalInt(data.groupPlacement);
-  if (fieldPlacement || genderPlacement || groupPlacement) {
-    await db.insert(raceResults).values({
-      workoutId,
-      fieldPlacement,
-      fieldSize: parseOptionalInt(data.fieldSize),
-      genderPlacement,
-      genderSize: parseOptionalInt(data.genderSize),
-      groupPlacement,
-      groupSize: parseOptionalInt(data.groupSize),
-    });
-  }
+  const groupMinAge = parseOptionalInt(data.groupMinAge);
+  const groupMaxAge = parseOptionalInt(data.groupMaxAge);
+  const hasRaceData = Boolean(
+    fieldPlacement || genderPlacement || groupPlacement || groupMinAge || groupMaxAge
+  );
 
-  // Body weight
-  const bw = parseOptionalFloat(data.bodyWeightLbs);
-  if (bw != null && bw > 0) {
-    await db.insert(bodyWeights).values({
-      measuredDate: data.workoutDate,
-      weightLbs: String(bw),
-      workoutId,
-    });
-  }
+  await runAtomicBatch((tx) => {
+    const ops: AtomicBatchItem[] = [];
 
-  revalidatePath("/");
-  revalidatePath("/calendar");
-  revalidatePath("/log");
-  revalidatePath("/equipment");
-  revalidatePath("/courses");
-  revalidatePath("/people");
-  revalidatePath(`/workouts/${workoutId}`);
+    if (newCourseToInsert) {
+      ops.push(tx.insert(courses).values(newCourseToInsert));
+    }
+
+    if (data.id) {
+      ops.push(tx.update(workouts).set(workoutValues).where(eq(workouts.id, workoutId)));
+      ops.push(tx.delete(workoutIntervals).where(eq(workoutIntervals.workoutId, workoutId)));
+      ops.push(tx.delete(workoutExercises).where(eq(workoutExercises.workoutId, workoutId)));
+      ops.push(tx.delete(workoutPeople).where(eq(workoutPeople.workoutId, workoutId)));
+      ops.push(tx.delete(raceResults).where(eq(raceResults.workoutId, workoutId)));
+      ops.push(tx.delete(bodyWeights).where(eq(bodyWeights.workoutId, workoutId)));
+    } else {
+      ops.push(tx.insert(workouts).values({ id: workoutId, ...workoutValues }));
+    }
+
+    if (resolvedPersonIds.length > 0) {
+      ops.push(
+        tx
+          .insert(workoutPeople)
+          .values(resolvedPersonIds.map((personId) => ({ workoutId, personId })))
+          .onConflictDoNothing()
+      );
+    }
+
+    if (validIntervals.length > 0) {
+      ops.push(tx.insert(workoutIntervals).values(validIntervals));
+    }
+
+    if (validExercises.length > 0) {
+      ops.push(tx.insert(workoutExercises).values(validExercises));
+    }
+
+    if (hasRaceData) {
+      ops.push(
+        tx.insert(raceResults).values({
+          workoutId,
+          fieldPlacement,
+          fieldSize: parseOptionalInt(data.fieldSize),
+          genderPlacement,
+          genderSize: parseOptionalInt(data.genderSize),
+          groupPlacement,
+          groupSize: parseOptionalInt(data.groupSize),
+          groupMinAge,
+          groupMaxAge,
+        })
+      );
+    }
+
+    if (bw != null && bw > 0) {
+      ops.push(
+        tx.insert(bodyWeights).values({
+          measuredDate: data.workoutDate,
+          weightLbs: String(bw),
+          workoutId,
+        })
+      );
+    }
+
+    return ops;
+  });
+
+  revalidateTrainingViews(workoutId);
 
   return { id: workoutId };
 }
@@ -286,12 +377,7 @@ export async function deleteWorkoutAction(id: string) {
   const validId = z.string().uuid().parse(id);
 
   await db.delete(workouts).where(eq(workouts.id, validId));
-  revalidatePath("/");
-  revalidatePath("/calendar");
-  revalidatePath("/log");
-  revalidatePath("/equipment");
-  revalidatePath("/courses");
-  revalidatePath("/people");
+  revalidateTrainingViews(validId);
   redirect("/log");
 }
 
@@ -302,7 +388,7 @@ const equipmentPayloadSchema = z.object({
   make: z.string().optional().default(""),
   model: z.string().optional().default(""),
   serial: z.string().optional().default(""),
-  purchaseDate: z.string().optional().default(""),
+  purchaseDate: optionalIsoDateSchema,
   priceUsd: z.string().optional().default(""),
   size: z.string().optional().default(""),
   initialMiles: z.string().optional().default("0"),
@@ -317,12 +403,22 @@ export async function saveEquipmentAction(raw: EquipmentPayload) {
   await ensureLocalSchema();
   const data = equipmentPayloadSchema.parse(raw);
 
-  const initialMilesNum = parseOptionalFloat(data.initialMiles) ?? 0;
-  const priceNum = parseOptionalFloat(data.priceUsd);
+  const cleanedName = data.name.trim();
+  if (!cleanedName) {
+    throw new Error("Equipment display name is required.");
+  }
+
+  const initialMilesNum = assertRange(
+    parseOptionalFloat(data.initialMiles) ?? 0,
+    0,
+    100000,
+    "Initial miles"
+  )!;
+  const priceNum = assertRange(parseOptionalFloat(data.priceUsd), 0, 100000, "Price");
 
   const values = {
     activityType: data.activityType,
-    name: data.name.trim(),
+    name: cleanedName,
     make: data.make.trim() || null,
     model: data.model.trim() || null,
     serial: data.serial.trim() || null,
@@ -340,8 +436,7 @@ export async function saveEquipmentAction(raw: EquipmentPayload) {
     await db.insert(equipment).values(values);
   }
 
-  revalidatePath("/equipment");
-  revalidatePath("/");
+  revalidateTrainingViews();
 }
 
 export async function toggleEquipmentRetiredAction(id: string, retired: boolean) {
@@ -349,54 +444,51 @@ export async function toggleEquipmentRetiredAction(id: string, retired: boolean)
   await ensureLocalSchema();
   const validId = z.string().uuid().parse(id);
   await db.update(equipment).set({ retired }).where(eq(equipment.id, validId));
-  revalidatePath("/equipment");
-  revalidatePath("/");
+  revalidateTrainingViews();
 }
 
 export async function syncStravaNowAction(afterDate?: string) {
   await requireOwner();
   await ensureLocalSchema();
-  const cleanDate =
-    afterDate && /^\d{4}-\d{2}-\d{2}$/.test(afterDate) ? afterDate : undefined;
+  const cleanDate = afterDate && isValidIsoDate(afterDate) ? afterDate : undefined;
   const result = await syncRecentStravaActivities({ afterDate: cleanDate });
-  revalidatePath("/");
-  revalidatePath("/calendar");
-  revalidatePath("/log");
-  revalidatePath("/equipment");
-  revalidatePath("/settings");
+  revalidateTrainingViews();
   return result;
 }
 
 export async function updateStravaSyncDateAction(syncAfterDate: string) {
   await requireOwner();
   await ensureLocalSchema();
-  const validDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(syncAfterDate);
+  const validDate = validIsoDateSchema.parse(syncAfterDate);
   const conn = await getStravaConnection();
   if (!conn) throw new Error("Strava is not connected");
   await db
     .update(stravaConnections)
     .set({ syncAfterDate: validDate, updatedAt: new Date() })
     .where(eq(stravaConnections.athleteId, conn.athleteId));
-  revalidatePath("/settings");
+  revalidateTrainingViews();
 }
 
 export async function registerStravaWebhookAction(callbackUrl: string) {
   await requireOwner();
   await ensureLocalSchema();
-  const parsed = z.string().url().parse(callbackUrl);
-  if (!parsed.startsWith("https://")) {
+  const parsedUrl = new URL(z.string().url().parse(callbackUrl));
+  if (parsedUrl.protocol !== "https:") {
     throw new Error("Strava webhooks require a public HTTPS URL (deploy to Vercel first).");
   }
-  const result = await registerStravaWebhook(parsed);
-  revalidatePath("/settings");
+  if (parsedUrl.pathname !== "/api/strava/webhook") {
+    throw new Error("Invalid Strava webhook callback path.");
+  }
+  const result = await registerStravaWebhook(parsedUrl.toString());
+  revalidateTrainingViews();
   return result;
 }
 
 export async function disconnectStravaAction() {
   await requireOwner();
   await ensureLocalSchema();
-  await db.delete(stravaConnections);
-  revalidatePath("/settings");
+  await disconnectAndDeauthorizeStrava();
+  revalidateTrainingViews();
 }
 
 export async function updateEquipmentStravaGearIdAction(
@@ -411,8 +503,7 @@ export async function updateEquipmentStravaGearIdAction(
     .update(equipment)
     .set({ stravaGearId: trimmed })
     .where(eq(equipment.id, validId));
-  revalidatePath("/settings");
-  revalidatePath("/equipment");
+  revalidateTrainingViews();
 }
 
 const personPayloadSchema = z.object({
@@ -464,9 +555,7 @@ export async function savePersonAction(raw: PersonPayload) {
     });
   }
 
-  revalidatePath("/people");
-  revalidatePath("/log");
-  revalidatePath("/workouts/new");
+  revalidateTrainingViews();
 }
 
 export async function mergePeopleAction(raw: { sourceId: string; targetId: string }) {
@@ -484,37 +573,49 @@ export async function mergePeopleAction(raw: { sourceId: string; targetId: strin
     throw new Error("Choose two different people to merge.");
   }
 
-  const [source] = await db.select().from(people).where(eq(people.id, sourceId)).limit(1);
-  const [target] = await db.select().from(people).where(eq(people.id, targetId)).limit(1);
+  const [[source], [target], sourceLinks] = await Promise.all([
+    db.select().from(people).where(eq(people.id, sourceId)).limit(1),
+    db.select().from(people).where(eq(people.id, targetId)).limit(1),
+    db
+      .select({ workoutId: workoutPeople.workoutId })
+      .from(workoutPeople)
+      .where(eq(workoutPeople.personId, sourceId)),
+  ]);
+
   if (!source || !target) {
     throw new Error("One of the selected people could not be found.");
   }
 
-  // Re-link all workouts from source to target without creating duplicates
-  await db.execute(sql`
-    INSERT INTO workout_people (workout_id, person_id)
-    SELECT workout_id, ${targetId}::uuid
-    FROM workout_people
-    WHERE person_id = ${sourceId}::uuid
-    ON CONFLICT (workout_id, person_id) DO NOTHING
-  `);
-
-  // Preserve notes from source if present and not already on target
+  let combinedNotes: string | null = null;
   if (source.notes?.trim()) {
     const targetNotes = target.notes?.trim() ?? "";
     const sourceNotes = source.notes.trim();
     if (!targetNotes.includes(sourceNotes)) {
-      const combinedNotes = targetNotes ? `${targetNotes}\n\n${sourceNotes}` : sourceNotes;
-      await db.update(people).set({ notes: combinedNotes }).where(eq(people.id, targetId));
+      combinedNotes = targetNotes ? `${targetNotes}\n\n${sourceNotes}` : sourceNotes;
     }
   }
 
-  // Delete source person (cascades remaining source links)
-  await db.delete(people).where(eq(people.id, sourceId));
+  await runAtomicBatch((tx) => {
+    const ops: AtomicBatchItem[] = [];
 
-  revalidatePath("/people");
-  revalidatePath("/log");
-  revalidatePath("/workouts/new");
+    if (sourceLinks.length > 0) {
+      ops.push(
+        tx
+          .insert(workoutPeople)
+          .values(sourceLinks.map((l) => ({ workoutId: l.workoutId, personId: targetId })))
+          .onConflictDoNothing()
+      );
+    }
+
+    if (combinedNotes !== null) {
+      ops.push(tx.update(people).set({ notes: combinedNotes }).where(eq(people.id, targetId)));
+    }
+
+    ops.push(tx.delete(people).where(eq(people.id, sourceId)));
+    return ops;
+  });
+
+  revalidateTrainingViews();
 }
 
 export async function deletePersonAction(id: string) {
@@ -524,9 +625,7 @@ export async function deletePersonAction(id: string) {
   const validId = z.string().uuid().parse(id);
   await db.delete(people).where(eq(people.id, validId));
 
-  revalidatePath("/people");
-  revalidatePath("/log");
-  revalidatePath("/workouts/new");
+  revalidateTrainingViews();
 }
 
 const coursePayloadSchema = z.object({
@@ -576,11 +675,7 @@ export async function saveCourseAction(raw: CoursePayload) {
     });
   }
 
-  revalidatePath("/courses");
-  revalidatePath("/log");
-  revalidatePath("/calendar");
-  revalidatePath("/");
-  revalidatePath("/workouts/new");
+  revalidateTrainingViews();
 }
 
 export async function mergeCoursesAction(raw: { sourceId: string; targetId: string }) {
@@ -598,37 +693,36 @@ export async function mergeCoursesAction(raw: { sourceId: string; targetId: stri
     throw new Error("Choose two different courses to merge.");
   }
 
-  const [source] = await db.select().from(courses).where(eq(courses.id, sourceId)).limit(1);
-  const [target] = await db.select().from(courses).where(eq(courses.id, targetId)).limit(1);
+  const [[source], [target]] = await Promise.all([
+    db.select().from(courses).where(eq(courses.id, sourceId)).limit(1),
+    db.select().from(courses).where(eq(courses.id, targetId)).limit(1),
+  ]);
   if (!source || !target) {
     throw new Error("One of the selected courses could not be found.");
   }
 
-  // Reassign all workouts from source to target
-  await db
-    .update(workouts)
-    .set({ courseId: targetId, updatedAt: new Date() })
-    .where(eq(workouts.courseId, sourceId));
-
-  // Preserve metadata on target if target is missing it
   const patch: Partial<typeof courses.$inferInsert> = {};
   if (!target.routeGeojson && source.routeGeojson) patch.routeGeojson = source.routeGeojson;
   if (!target.surface && source.surface) patch.surface = source.surface;
   if (target.defaultDistanceM == null && source.defaultDistanceM != null) {
     patch.defaultDistanceM = source.defaultDistanceM;
   }
-  if (Object.keys(patch).length > 0) {
-    await db.update(courses).set(patch).where(eq(courses.id, targetId));
-  }
 
-  // Delete now-empty source course
-  await db.delete(courses).where(eq(courses.id, sourceId));
+  await runAtomicBatch((tx) => {
+    const ops: AtomicBatchItem[] = [
+      tx
+        .update(workouts)
+        .set({ courseId: targetId, updatedAt: new Date() })
+        .where(eq(workouts.courseId, sourceId)),
+    ];
+    if (Object.keys(patch).length > 0) {
+      ops.push(tx.update(courses).set(patch).where(eq(courses.id, targetId)));
+    }
+    ops.push(tx.delete(courses).where(eq(courses.id, sourceId)));
+    return ops;
+  });
 
-  revalidatePath("/courses");
-  revalidatePath("/log");
-  revalidatePath("/calendar");
-  revalidatePath("/");
-  revalidatePath("/workouts/new");
+  revalidateTrainingViews();
 }
 
 export async function deleteCourseAction(id: string) {
@@ -638,9 +732,5 @@ export async function deleteCourseAction(id: string) {
   const validId = z.string().uuid().parse(id);
   await db.delete(courses).where(eq(courses.id, validId));
 
-  revalidatePath("/courses");
-  revalidatePath("/log");
-  revalidatePath("/calendar");
-  revalidatePath("/");
-  revalidatePath("/workouts/new");
+  revalidateTrainingViews();
 }

@@ -1,4 +1,5 @@
 import { requireOwner } from "@/lib/require-owner";
+import { getLocalTodayIso, isValidIsoDate } from "@/lib/dates";
 import { getFormOptions } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
 import { WorkoutForm } from "@/components/WorkoutForm";
@@ -12,6 +13,8 @@ export default async function NewWorkoutPage({
 }) {
   const owner = await requireOwner();
   const [params, options] = await Promise.all([searchParams, getFormOptions()]);
+  const initialDate =
+    params.date && isValidIsoDate(params.date) ? params.date : getLocalTodayIso();
 
   return (
     <AppShell owner={owner} activePath="/log">
@@ -24,7 +27,7 @@ export default async function NewWorkoutPage({
         </div>
         <WorkoutForm
           initial={{
-            workoutDate: params.date || new Date().toISOString().slice(0, 10),
+            workoutDate: initialDate,
           }}
           options={options}
         />

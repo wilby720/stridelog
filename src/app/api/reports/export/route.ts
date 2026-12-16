@@ -1,16 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireOwnerApi } from "@/lib/require-owner";
 import { getFilteredWorkoutsForExport } from "@/lib/reports";
+import { csvEscape } from "@/lib/csv";
+import { getLocalTodayIso } from "@/lib/dates";
 import { formatDuration, formatPace, metersToMiles } from "@/lib/units";
-
-function csvEscape(val: unknown): string {
-  if (val == null) return "";
-  const str = String(val);
-  if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
 
 export async function GET(request: Request) {
   const owner = await requireOwnerApi();
@@ -75,7 +68,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalTodayIso();
   const slug = `${filters.activity.toLowerCase()}-${filters.preset}`.replace(/[^a-z0-9_-]/g, "");
 
   return new NextResponse(lines.join("\n"), {

@@ -1,10 +1,14 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db, ensureLocalSchema } from "@/db";
+import {
+  addDaysIso,
+  formatShortDate,
+  getLocalTodayIso,
+  isValidIsoDate,
+  isValidUuid,
+} from "@/lib/dates";
 import { requireOwner } from "@/lib/require-owner";
 import { formatPace, MILE_METERS, YARD_METERS } from "@/lib/units";
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export type DatePreset =
   | "30d"
@@ -270,29 +274,19 @@ const MONTH_SHORT = [
 ];
 
 export function getLocalTodayChicago(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Chicago",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
-}
-
-function addDaysIso(isoDate: string, deltaDays: number): string {
-  const d = new Date(`${isoDate}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + deltaDays);
-  return d.toISOString().slice(0, 10);
-}
-
-function formatShortDate(iso: string): string {
-  const [y, m, d] = iso.split("-");
-  return `${Number(m)}/${Number(d)}/${y}`;
+  return getLocalTodayIso();
 }
 
 function formatMonthLabel(ym: string): string {
   const [y, m] = ym.split("-");
   const idx = Number(m) - 1;
   return `${MONTH_SHORT[idx] ?? m} '${y.slice(2)}`;
+}
+
+function formatWeekLabel(isoMonday: string): string {
+  const [y, m, d] = isoMonday.split("-");
+  const idx = Number(m) - 1;
+  return `${MONTH_SHORT[idx] ?? m} ${Number(d)} '${y.slice(2)}`;
 }
 
 function computePaceValue(
@@ -326,8 +320,8 @@ export function resolveReportFilters(raw: ReportFilterInput): ResolvedReportFilt
   let to: string | null = null;
   let dateRangeLabel = "";
 
-  const validFrom = raw.from && DATE_RE.test(raw.from) ? raw.from : null;
-  const validTo = raw.to && DATE_RE.test(raw.to) ? raw.to : null;
+  const validFrom = isValidIsoDate(raw.from) ? raw.from.trim() : null;
+  const validTo = isValidIsoDate(raw.to) ? raw.to.trim() : null;
 
   if (preset === "custom" || (!rawPreset && (validFrom || validTo))) {
     preset = "custom";
@@ -383,14 +377,9 @@ export function resolveReportFilters(raw: ReportFilterInput): ResolvedReportFilt
 
   const activity = raw.activity?.trim() || "Run";
   const subtype = raw.subtype?.trim() || "All";
-  const courseId =
-    raw.courseId && UUID_RE.test(raw.courseId.trim()) ? raw.courseId.trim() : "";
-  const equipmentId =
-    raw.equipmentId && UUID_RE.test(raw.equipmentId.trim())
-      ? raw.equipmentId.trim()
-      : "";
-  const personId =
-    raw.personId && UUID_RE.test(raw.personId.trim()) ? raw.personId.trim() : "";
+  const courseId = isValidUuid(raw.courseId) ? raw.courseId.trim() : "";
+  const equipmentId = isValidUuid(raw.equipmentId) ? raw.equipmentId.trim() : "";
+  const personId = isValidUuid(raw.personId) ? raw.personId.trim() : "";
 
   const groupBy: GroupByOption =
     raw.groupBy && VALID_GROUP_BY.has(raw.groupBy as GroupByOption)
@@ -800,6 +789,20 @@ export async function getFilteredWorkoutsForExport(raw: ReportFilterInput) {
     people_names: string | null;
     notes: string | null;
   }>(sql`
+    WITH filtered AS (
+      SELECT w.*
+      FROM workouts w
+      WHERE ${whereSql}
+    ),
+    people_by_workout AS (
+      SELECT
+        wp.workout_id,
+        string_agg(p.name, '; ' ORDER BY p.name) AS people_names
+      FROM workout_people wp
+      JOIN filtered f ON f.id = wp.workout_id
+      JOIN people p ON p.id = wp.person_id
+      GROUP BY wp.workout_id
+    )
     SELECT
       w.id,
       w.workout_date::text AS workout_date,
@@ -816,17 +819,12 @@ export async function getFilteredWorkoutsForExport(raw: ReportFilterInput) {
       w.temp_f::text AS temp_f,
       c.name AS course_name,
       e.name AS equipment_name,
-      (
-        SELECT string_agg(p.name, '; ' ORDER BY p.name)
-        FROM workout_people wp
-        JOIN people p ON p.id = wp.person_id
-        WHERE wp.workout_id = w.id
-      ) AS people_names,
+      pbw.people_names,
       w.notes
-    FROM workouts w
+    FROM filtered w
     LEFT JOIN courses c ON c.id = w.course_id
     LEFT JOIN equipment e ON e.id = w.equipment_id
-    WHERE ${whereSql}
+    LEFT JOIN people_by_workout pbw ON pbw.workout_id = w.id
     ORDER BY w.workout_date DESC, w.started_at DESC NULLS LAST, w.created_at DESC
   `);
 
@@ -851,13 +849,21 @@ function doyToShortLabel(doy: number): string {
   return `${MONTH_SHORT[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
 
+/**
+ * Maps any (month, day) onto a non-leap 1..365 calendar day index (Feb 29 -> Feb 28 / day 59)
+ * so Mar 1 through Dec 31 align identically across leap and non-leap years.
+ */
+function monthDayToNonLeapDoy(month: number, day: number): number {
+  const safeDay = month === 2 && day === 29 ? 28 : day;
+  const cur = Date.UTC(2025, month - 1, safeDay);
+  const start = Date.UTC(2025, 0, 1);
+  return Math.min(365, Math.max(1, Math.floor((cur - start) / 86400000) + 1));
+}
+
 function getDoyForIso(isoDate: string): number {
-  const y = Number(isoDate.slice(0, 4));
   const m = Number(isoDate.slice(5, 7));
   const day = Number(isoDate.slice(8, 10));
-  const cur = Date.UTC(y, m - 1, day);
-  const start = Date.UTC(y, 0, 1);
-  return Math.floor((cur - start) / 86400000) + 1;
+  return monthDayToNonLeapDoy(m, day);
 }
 
 export async function getTrainingTrendsData(params: {
@@ -924,27 +930,168 @@ export async function getTrainingTrendsData(params: {
     }
   }
 
-  // 1. Cumulative YTD daily comparison across compareYears
-  const ytdRes = await db.execute<{
-    yr: number;
-    doy: number;
-    dist_m: number;
-    cnt: number;
-  }>(sql`
-    SELECT
-      EXTRACT(YEAR FROM w.workout_date)::int AS yr,
-      EXTRACT(DOY FROM w.workout_date)::int AS doy,
-      COALESCE(SUM(w.distance_m), 0) AS dist_m,
-      COUNT(*)::int AS cnt
-    FROM workouts w
-    WHERE ${actCondition}
-      AND EXTRACT(YEAR FROM w.workout_date)::int IN (${sql.join(
-        compareYears.map((y) => sql`${y}`),
-        sql`, `
-      )})
-    GROUP BY 1, 2
-    ORDER BY 1, 2
-  `);
+  // Prepare date windows so all 5 trends queries execute concurrently
+  const trendStartDate =
+    window === "12m"
+      ? addDaysIso(today, -365)
+      : window === "24m"
+        ? addDaysIso(today, -730)
+        : null;
+
+  const paceHrWhere = trendStartDate
+    ? sql`${actCondition} AND w.workout_date >= ${trendStartDate}::date`
+    : actCondition;
+
+  const isTrailing52Weeks = selectedYear === currentYear;
+  let heatmapStart: string;
+  let heatmapEnd: string;
+
+  if (isTrailing52Weeks) {
+    const todayDate = new Date(`${today}T00:00:00Z`);
+    const todayMonOffset = (todayDate.getUTCDay() + 6) % 7; // 0=Mon .. 6=Sun
+    const endSunday = addDaysIso(today, 6 - todayMonOffset);
+    heatmapEnd = endSunday;
+    heatmapStart = addDaysIso(endSunday, -(52 * 7 - 1)); // exactly 52 Mon-Sun weeks
+  } else {
+    const jan1 = new Date(Date.UTC(selectedYear, 0, 1));
+    const dec31 = new Date(Date.UTC(selectedYear, 11, 31));
+    const startOff = (jan1.getUTCDay() + 6) % 7;
+    const endOff = (dec31.getUTCDay() + 6) % 7;
+    heatmapStart = addDaysIso(`${selectedYear}-01-01`, -startOff);
+    heatmapEnd = addDaysIso(`${selectedYear}-12-31`, 6 - endOff);
+  }
+
+  const yearStart = `${selectedYear}-01-01`;
+  const yearEnd = `${selectedYear}-12-31`;
+
+  // Sargable year range predicate for YTD comparison
+  const ytdDatePredicate = sql`(${sql.join(
+    compareYears.map(
+      (y) =>
+        sql`(w.workout_date >= ${`${y}-01-01`}::date AND w.workout_date <= ${`${y}-12-31`}::date)`
+    ),
+    sql` OR `
+  )})`;
+
+  const [ytdRes, paceHrRes, heatRes, dowRes, subtypeRes] = await Promise.all([
+    db.execute<{
+      yr: number;
+      mo: number;
+      dy: number;
+      dist_m: number;
+      cnt: number;
+    }>(sql`
+      SELECT
+        EXTRACT(YEAR FROM w.workout_date)::int AS yr,
+        EXTRACT(MONTH FROM w.workout_date)::int AS mo,
+        EXTRACT(DAY FROM w.workout_date)::int AS dy,
+        COALESCE(SUM(w.distance_m), 0) AS dist_m,
+        COUNT(*)::int AS cnt
+      FROM workouts w
+      WHERE ${actCondition}
+        AND ${ytdDatePredicate}
+      GROUP BY 1, 2, 3
+      ORDER BY 1, 2, 3
+    `),
+    db.execute<{
+      ym: string;
+      cnt: number;
+      dist_m: number;
+      dur_s: number;
+      paced_m: number;
+      paced_s: number;
+      hr_cnt: number;
+      avg_hr: number | null;
+      ef_m: number;
+      ef_beats: number;
+    }>(sql`
+      SELECT
+        to_char(w.workout_date, 'YYYY-MM') AS ym,
+        COUNT(*)::int AS cnt,
+        COALESCE(SUM(w.distance_m), 0) AS dist_m,
+        COALESCE(SUM(w.duration_sec), 0) AS dur_s,
+        COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.distance_m ELSE 0 END), 0) AS paced_m,
+        COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END), 0) AS paced_s,
+        COUNT(w.avg_hr) FILTER (WHERE w.avg_hr > 0)::int AS hr_cnt,
+        CASE
+          WHEN SUM(CASE WHEN w.avg_hr > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END) > 0
+          THEN SUM(CASE WHEN w.avg_hr > 0 AND w.duration_sec > 0 THEN w.avg_hr * w.duration_sec ELSE 0 END)
+               / SUM(CASE WHEN w.avg_hr > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END)
+          ELSE AVG(w.avg_hr) FILTER (WHERE w.avg_hr > 0)
+        END AS avg_hr,
+        COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 AND w.avg_hr > 0 THEN w.distance_m ELSE 0 END), 0) AS ef_m,
+        COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 AND w.avg_hr > 0 THEN (w.duration_sec / 60.0) * w.avg_hr ELSE 0 END), 0) AS ef_beats
+      FROM workouts w
+      WHERE ${paceHrWhere}
+      GROUP BY 1
+      ORDER BY 1 ASC
+    `),
+    db.execute<{
+      d: string;
+      cnt: number;
+      dist_m: number;
+      dur_s: number;
+    }>(sql`
+      SELECT
+        w.workout_date::text AS d,
+        COUNT(*)::int AS cnt,
+        COALESCE(SUM(w.distance_m), 0) AS dist_m,
+        COALESCE(SUM(w.duration_sec), 0) AS dur_s
+      FROM workouts w
+      WHERE ${actCondition}
+        AND w.workout_date >= ${heatmapStart}::date
+        AND w.workout_date <= ${heatmapEnd}::date
+      GROUP BY 1
+      ORDER BY 1 ASC
+    `),
+    db.execute<{
+      isodow: number;
+      cnt: number;
+      dist_m: number;
+      dur_s: number;
+    }>(sql`
+      SELECT
+        EXTRACT(ISODOW FROM w.workout_date)::int AS isodow,
+        COUNT(*)::int AS cnt,
+        COALESCE(SUM(w.distance_m), 0) AS dist_m,
+        COALESCE(SUM(w.duration_sec), 0) AS dur_s
+      FROM workouts w
+      WHERE ${actCondition}
+        AND w.workout_date >= ${yearStart}::date
+        AND w.workout_date <= ${yearEnd}::date
+      GROUP BY 1
+      ORDER BY 1 ASC
+    `),
+    db.execute<{
+      subtype: string;
+      cnt: number;
+      dist_m: number;
+      dur_s: number;
+      paced_m: number;
+      paced_s: number;
+      avg_hr: number | null;
+    }>(sql`
+      SELECT
+        COALESCE(NULLIF(btrim(w.subtype), ''), 'Default') AS subtype,
+        COUNT(*)::int AS cnt,
+        COALESCE(SUM(w.distance_m), 0) AS dist_m,
+        COALESCE(SUM(w.duration_sec), 0) AS dur_s,
+        COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.distance_m ELSE 0 END), 0) AS paced_m,
+        COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END), 0) AS paced_s,
+        CASE
+          WHEN SUM(CASE WHEN w.avg_hr > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END) > 0
+          THEN SUM(CASE WHEN w.avg_hr > 0 AND w.duration_sec > 0 THEN w.avg_hr * w.duration_sec ELSE 0 END)
+               / SUM(CASE WHEN w.avg_hr > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END)
+          ELSE AVG(w.avg_hr) FILTER (WHERE w.avg_hr > 0)
+        END AS avg_hr
+      FROM workouts w
+      WHERE ${actCondition}
+        AND w.workout_date >= ${yearStart}::date
+        AND w.workout_date <= ${yearEnd}::date
+      GROUP BY 1
+      ORDER BY dist_m DESC, cnt DESC
+    `),
+  ]);
 
   const dailyByYear = new Map<number, Map<number, number>>();
   const countByYear = new Map<number, number>();
@@ -954,7 +1101,7 @@ export async function getTrainingTrendsData(params: {
   }
   for (const r of ytdRes.rows) {
     const yr = Number(r.yr);
-    const doy = Math.min(365, Number(r.doy));
+    const doy = monthDayToNonLeapDoy(Number(r.mo), Number(r.dy));
     const map = dailyByYear.get(yr);
     if (map) {
       map.set(doy, (map.get(doy) ?? 0) + Number(r.dist_m) / MILE_METERS);
@@ -1013,52 +1160,6 @@ export async function getTrainingTrendsData(params: {
     workoutCount: countByYear.get(yr) ?? 0,
   }));
 
-  // 2. Pace vs. Heart Rate Efficiency Trend (monthly)
-  const trendStartDate =
-    window === "12m"
-      ? addDaysIso(today, -365)
-      : window === "24m"
-        ? addDaysIso(today, -730)
-        : null;
-
-  const paceHrWhere = trendStartDate
-    ? sql`${actCondition} AND w.workout_date >= ${trendStartDate}::date`
-    : actCondition;
-
-  const paceHrRes = await db.execute<{
-    ym: string;
-    cnt: number;
-    dist_m: number;
-    dur_s: number;
-    paced_m: number;
-    paced_s: number;
-    hr_cnt: number;
-    avg_hr: number | null;
-    ef_m: number;
-    ef_beats: number;
-  }>(sql`
-    SELECT
-      to_char(w.workout_date, 'YYYY-MM') AS ym,
-      COUNT(*)::int AS cnt,
-      COALESCE(SUM(w.distance_m), 0) AS dist_m,
-      COALESCE(SUM(w.duration_sec), 0) AS dur_s,
-      COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.distance_m ELSE 0 END), 0) AS paced_m,
-      COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END), 0) AS paced_s,
-      COUNT(w.avg_hr) FILTER (WHERE w.avg_hr > 0)::int AS hr_cnt,
-      CASE
-        WHEN SUM(CASE WHEN w.avg_hr > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END) > 0
-        THEN SUM(CASE WHEN w.avg_hr > 0 AND w.duration_sec > 0 THEN w.avg_hr * w.duration_sec ELSE 0 END)
-             / SUM(CASE WHEN w.avg_hr > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END)
-        ELSE AVG(w.avg_hr) FILTER (WHERE w.avg_hr > 0)
-      END AS avg_hr,
-      COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 AND w.avg_hr > 0 THEN w.distance_m ELSE 0 END), 0) AS ef_m,
-      COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 AND w.avg_hr > 0 THEN (w.duration_sec / 60.0) * w.avg_hr ELSE 0 END), 0) AS ef_beats
-    FROM workouts w
-    WHERE ${paceHrWhere}
-    GROUP BY 1
-    ORDER BY 1 ASC
-  `);
-
   const paceActivity =
     activity === "Bike" || activity === "Swim" ? activity : "Run";
 
@@ -1081,45 +1182,6 @@ export async function getTrainingTrendsData(params: {
         efM > 0 && efBeats > 0 ? Math.round((efM / efBeats) * 100) / 100 : null,
     };
   });
-
-  // 3. 52-Week / Full-Year Mon–Sun Consistency Heatmap
-  const isTrailing52Weeks = selectedYear === currentYear;
-  let heatmapStart: string;
-  let heatmapEnd: string;
-
-  if (isTrailing52Weeks) {
-    const todayDate = new Date(`${today}T00:00:00Z`);
-    const todayMonOffset = (todayDate.getUTCDay() + 6) % 7; // 0=Mon .. 6=Sun
-    const endSunday = addDaysIso(today, 6 - todayMonOffset);
-    heatmapEnd = endSunday;
-    heatmapStart = addDaysIso(endSunday, -(52 * 7 - 1)); // exactly 52 Mon-Sun weeks
-  } else {
-    const jan1 = new Date(Date.UTC(selectedYear, 0, 1));
-    const dec31 = new Date(Date.UTC(selectedYear, 11, 31));
-    const startOff = (jan1.getUTCDay() + 6) % 7;
-    const endOff = (dec31.getUTCDay() + 6) % 7;
-    heatmapStart = addDaysIso(`${selectedYear}-01-01`, -startOff);
-    heatmapEnd = addDaysIso(`${selectedYear}-12-31`, 6 - endOff);
-  }
-
-  const heatRes = await db.execute<{
-    d: string;
-    cnt: number;
-    dist_m: number;
-    dur_s: number;
-  }>(sql`
-    SELECT
-      w.workout_date::text AS d,
-      COUNT(*)::int AS cnt,
-      COALESCE(SUM(w.distance_m), 0) AS dist_m,
-      COALESCE(SUM(w.duration_sec), 0) AS dur_s
-    FROM workouts w
-    WHERE ${actCondition}
-      AND w.workout_date >= ${heatmapStart}::date
-      AND w.workout_date <= ${heatmapEnd}::date
-    GROUP BY 1
-    ORDER BY 1 ASC
-  `);
 
   const heatMap = new Map(heatRes.rows.map((r) => [r.d, r]));
   const days: HeatmapDay[] = [];
@@ -1196,55 +1258,6 @@ export async function getTrainingTrendsData(params: {
     longestStreak,
     maxDailyMiles,
   };
-
-  // 4. Day-of-Week & Subtype Balance for selectedYear
-  const yearStart = `${selectedYear}-01-01`;
-  const yearEnd = `${selectedYear}-12-31`;
-
-  const [dowRes, subtypeRes] = await Promise.all([
-    db.execute<{
-      isodow: number;
-      cnt: number;
-      dist_m: number;
-      dur_s: number;
-    }>(sql`
-      SELECT
-        EXTRACT(ISODOW FROM w.workout_date)::int AS isodow,
-        COUNT(*)::int AS cnt,
-        COALESCE(SUM(w.distance_m), 0) AS dist_m,
-        COALESCE(SUM(w.duration_sec), 0) AS dur_s
-      FROM workouts w
-      WHERE ${actCondition}
-        AND w.workout_date >= ${yearStart}::date
-        AND w.workout_date <= ${yearEnd}::date
-      GROUP BY 1
-      ORDER BY 1 ASC
-    `),
-    db.execute<{
-      subtype: string;
-      cnt: number;
-      dist_m: number;
-      dur_s: number;
-      paced_m: number;
-      paced_s: number;
-      avg_hr: number | null;
-    }>(sql`
-      SELECT
-        COALESCE(NULLIF(btrim(w.subtype), ''), 'Default') AS subtype,
-        COUNT(*)::int AS cnt,
-        COALESCE(SUM(w.distance_m), 0) AS dist_m,
-        COALESCE(SUM(w.duration_sec), 0) AS dur_s,
-        COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.distance_m ELSE 0 END), 0) AS paced_m,
-        COALESCE(SUM(CASE WHEN w.distance_m > 0 AND w.duration_sec > 0 THEN w.duration_sec ELSE 0 END), 0) AS paced_s,
-        AVG(w.avg_hr) FILTER (WHERE w.avg_hr > 0) AS avg_hr
-      FROM workouts w
-      WHERE ${actCondition}
-        AND w.workout_date >= ${yearStart}::date
-        AND w.workout_date <= ${yearEnd}::date
-      GROUP BY 1
-      ORDER BY dist_m DESC, cnt DESC
-    `),
-  ]);
 
   const dowByNum = new Map(dowRes.rows.map((r) => [Number(r.isodow), r]));
   const totalDowMiles = dowRes.rows.reduce(
@@ -1328,71 +1341,6 @@ export async function getHealthTrendsData(
           : null;
   const recent30Start = addDaysIso(today, -29);
 
-  const [metaRes, recentRes, latestRes, peakVo2Res] = await Promise.all([
-    db.execute<{ cnt: number; min_d: string | null; max_d: string | null }>(sql`
-      SELECT
-        COUNT(*)::int AS cnt,
-        MIN(metric_date)::text AS min_d,
-        MAX(metric_date)::text AS max_d
-      FROM daily_health_metrics
-    `),
-    db.execute<{
-      vo2: number | null;
-      rhr: number | null;
-      hrv: number | null;
-      slp: number | null;
-      hrr: number | null;
-      stp: number | null;
-      ae: number | null;
-    }>(sql`
-      SELECT
-        AVG(vo2_max) AS vo2,
-        AVG(resting_hr) AS rhr,
-        AVG(hrv_sdnn_ms) AS hrv,
-        AVG(sleep_hours) AS slp,
-        AVG(hr_recovery_1min) AS hrr,
-        AVG(steps) AS stp,
-        AVG(active_energy_kcal) AS ae
-      FROM daily_health_metrics
-      WHERE metric_date >= ${recent30Start}::date
-    `),
-    db.execute<{
-      vo2_val: number | null;
-      vo2_dt: string | null;
-      rhr_val: number | null;
-      rhr_dt: string | null;
-      hrv_val: number | null;
-      hrv_dt: string | null;
-      slp_val: number | null;
-      slp_dt: string | null;
-      hrr_val: number | null;
-      hrr_dt: string | null;
-      stp_val: number | null;
-      stp_dt: string | null;
-    }>(sql`
-      SELECT
-        (SELECT vo2_max FROM daily_health_metrics WHERE vo2_max IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS vo2_val,
-        (SELECT metric_date::text FROM daily_health_metrics WHERE vo2_max IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS vo2_dt,
-        (SELECT resting_hr FROM daily_health_metrics WHERE resting_hr IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS rhr_val,
-        (SELECT metric_date::text FROM daily_health_metrics WHERE resting_hr IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS rhr_dt,
-        (SELECT hrv_sdnn_ms FROM daily_health_metrics WHERE hrv_sdnn_ms IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS hrv_val,
-        (SELECT metric_date::text FROM daily_health_metrics WHERE hrv_sdnn_ms IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS hrv_dt,
-        (SELECT sleep_hours FROM daily_health_metrics WHERE sleep_hours IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS slp_val,
-        (SELECT metric_date::text FROM daily_health_metrics WHERE sleep_hours IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS slp_dt,
-        (SELECT hr_recovery_1min FROM daily_health_metrics WHERE hr_recovery_1min IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS hrr_val,
-        (SELECT metric_date::text FROM daily_health_metrics WHERE hr_recovery_1min IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS hrr_dt,
-        (SELECT steps FROM daily_health_metrics WHERE steps IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS stp_val,
-        (SELECT metric_date::text FROM daily_health_metrics WHERE steps IS NOT NULL ORDER BY metric_date DESC LIMIT 1) AS stp_dt
-    `),
-    db.execute<{ val: number; dt: string }>(sql`
-      SELECT vo2_max AS val, metric_date::text AS dt
-      FROM daily_health_metrics
-      WHERE vo2_max IS NOT NULL
-      ORDER BY vo2_max DESC, metric_date DESC
-      LIMIT 1
-    `),
-  ]);
-
   const bucketExprHealth =
     granularity === "week"
       ? sql`(metric_date - (EXTRACT(ISODOW FROM metric_date)::int - 1))::date::text`
@@ -1408,7 +1356,61 @@ export async function getHealthTrendsData(
     ? sql`activity_type = 'Run' AND workout_date >= ${startDate}::date`
     : sql`activity_type = 'Run'`;
 
-  const [healthBucketsRes, runBucketsRes] = await Promise.all([
+  const [summaryAndLatestRes, healthBucketsRes, runBucketsRes] = await Promise.all([
+    // Single-pass rollup for meta, 30d averages, latest non-null values/dates, and peak VO2
+    db.execute<{
+      cnt: number;
+      min_d: string | null;
+      max_d: string | null;
+      r30_vo2: number | null;
+      r30_rhr: number | null;
+      r30_hrv: number | null;
+      r30_slp: number | null;
+      r30_hrr: number | null;
+      r30_stp: number | null;
+      r30_ae: number | null;
+      vo2_val: number | null;
+      vo2_dt: string | null;
+      rhr_val: number | null;
+      rhr_dt: string | null;
+      hrv_val: number | null;
+      hrv_dt: string | null;
+      slp_val: number | null;
+      slp_dt: string | null;
+      hrr_val: number | null;
+      hrr_dt: string | null;
+      stp_val: number | null;
+      stp_dt: string | null;
+      pk_vo2: number | null;
+      pk_dt: string | null;
+    }>(sql`
+      SELECT
+        COUNT(*)::int AS cnt,
+        MIN(metric_date)::text AS min_d,
+        MAX(metric_date)::text AS max_d,
+        AVG(vo2_max) FILTER (WHERE metric_date >= ${recent30Start}::date) AS r30_vo2,
+        AVG(resting_hr) FILTER (WHERE metric_date >= ${recent30Start}::date) AS r30_rhr,
+        AVG(hrv_sdnn_ms) FILTER (WHERE metric_date >= ${recent30Start}::date) AS r30_hrv,
+        AVG(sleep_hours) FILTER (WHERE metric_date >= ${recent30Start}::date) AS r30_slp,
+        AVG(hr_recovery_1min) FILTER (WHERE metric_date >= ${recent30Start}::date) AS r30_hrr,
+        AVG(steps) FILTER (WHERE metric_date >= ${recent30Start}::date) AS r30_stp,
+        AVG(active_energy_kcal) FILTER (WHERE metric_date >= ${recent30Start}::date) AS r30_ae,
+        (ARRAY_AGG(vo2_max ORDER BY metric_date DESC) FILTER (WHERE vo2_max IS NOT NULL))[1] AS vo2_val,
+        (ARRAY_AGG(metric_date::text ORDER BY metric_date DESC) FILTER (WHERE vo2_max IS NOT NULL))[1] AS vo2_dt,
+        (ARRAY_AGG(resting_hr ORDER BY metric_date DESC) FILTER (WHERE resting_hr IS NOT NULL))[1] AS rhr_val,
+        (ARRAY_AGG(metric_date::text ORDER BY metric_date DESC) FILTER (WHERE resting_hr IS NOT NULL))[1] AS rhr_dt,
+        (ARRAY_AGG(hrv_sdnn_ms ORDER BY metric_date DESC) FILTER (WHERE hrv_sdnn_ms IS NOT NULL))[1] AS hrv_val,
+        (ARRAY_AGG(metric_date::text ORDER BY metric_date DESC) FILTER (WHERE hrv_sdnn_ms IS NOT NULL))[1] AS hrv_dt,
+        (ARRAY_AGG(sleep_hours ORDER BY metric_date DESC) FILTER (WHERE sleep_hours IS NOT NULL))[1] AS slp_val,
+        (ARRAY_AGG(metric_date::text ORDER BY metric_date DESC) FILTER (WHERE sleep_hours IS NOT NULL))[1] AS slp_dt,
+        (ARRAY_AGG(hr_recovery_1min ORDER BY metric_date DESC) FILTER (WHERE hr_recovery_1min IS NOT NULL))[1] AS hrr_val,
+        (ARRAY_AGG(metric_date::text ORDER BY metric_date DESC) FILTER (WHERE hr_recovery_1min IS NOT NULL))[1] AS hrr_dt,
+        (ARRAY_AGG(steps ORDER BY metric_date DESC) FILTER (WHERE steps IS NOT NULL))[1] AS stp_val,
+        (ARRAY_AGG(metric_date::text ORDER BY metric_date DESC) FILTER (WHERE steps IS NOT NULL))[1] AS stp_dt,
+        (ARRAY_AGG(vo2_max ORDER BY vo2_max DESC, metric_date DESC) FILTER (WHERE vo2_max IS NOT NULL))[1] AS pk_vo2,
+        (ARRAY_AGG(metric_date::text ORDER BY vo2_max DESC, metric_date DESC) FILTER (WHERE vo2_max IS NOT NULL))[1] AS pk_dt
+      FROM daily_health_metrics
+    `),
     db.execute<{
       bkey: string;
       vo2: number | null;
@@ -1445,6 +1447,7 @@ export async function getHealthTrendsData(
     `),
   ]);
 
+  const healthByKey = new Map(healthBucketsRes.rows.map((r) => [r.bkey, r]));
   const runByKey = new Map(
     runBucketsRes.rows.map((r) => [
       r.bkey,
@@ -1452,71 +1455,80 @@ export async function getHealthTrendsData(
     ])
   );
 
-  const buckets: HealthTrendBucket[] = healthBucketsRes.rows.map((r) => ({
-    key: r.bkey,
-    label:
-      granularity === "week"
-        ? r.bkey.slice(5) // MM-DD (Mon)
-        : formatMonthLabel(r.bkey),
-    vo2Max: r.vo2 != null ? Math.round(Number(r.vo2) * 10) / 10 : null,
-    restingHr: r.rhr != null ? Math.round(Number(r.rhr) * 10) / 10 : null,
-    hrvSdnnMs: r.hrv != null ? Math.round(Number(r.hrv) * 10) / 10 : null,
-    sleepHours: r.slp != null ? Math.round(Number(r.slp) * 100) / 100 : null,
-    hrRecovery1Min: r.hrr != null ? Math.round(Number(r.hrr) * 10) / 10 : null,
-    wristTempF: r.wt != null ? Math.round(Number(r.wt) * 100) / 100 : null,
-    steps: r.stp != null ? Math.round(Number(r.stp)) : null,
-    activeEnergyKcal: r.ae != null ? Math.round(Number(r.ae)) : null,
-    runMiles: runByKey.get(r.bkey) ?? 0,
-  }));
+  // Union of health and run bucket keys within the health telemetry span so run-only weeks aren't dropped
+  const allBucketKeys = new Set<string>(healthByKey.keys());
+  const firstHealthKey = healthBucketsRes.rows[0]?.bkey;
+  if (firstHealthKey) {
+    for (const k of runByKey.keys()) {
+      if (k >= firstHealthKey) {
+        allBucketKeys.add(k);
+      }
+    }
+  }
+  const sortedKeys = Array.from(allBucketKeys).sort((a, b) => a.localeCompare(b));
 
-  const m = metaRes.rows[0];
-  const r30 = recentRes.rows[0];
-  const l = latestRes.rows[0];
-  const pk = peakVo2Res.rows[0];
+  const buckets: HealthTrendBucket[] = sortedKeys.map((bkey) => {
+    const r = healthByKey.get(bkey);
+    return {
+      key: bkey,
+      label: granularity === "week" ? formatWeekLabel(bkey) : formatMonthLabel(bkey),
+      vo2Max: r?.vo2 != null ? Math.round(Number(r.vo2) * 10) / 10 : null,
+      restingHr: r?.rhr != null ? Math.round(Number(r.rhr) * 10) / 10 : null,
+      hrvSdnnMs: r?.hrv != null ? Math.round(Number(r.hrv) * 10) / 10 : null,
+      sleepHours: r?.slp != null ? Math.round(Number(r.slp) * 100) / 100 : null,
+      hrRecovery1Min: r?.hrr != null ? Math.round(Number(r.hrr) * 10) / 10 : null,
+      wristTempF: r?.wt != null ? Math.round(Number(r.wt) * 100) / 100 : null,
+      steps: r?.stp != null ? Math.round(Number(r.stp)) : null,
+      activeEnergyKcal: r?.ae != null ? Math.round(Number(r.ae)) : null,
+      runMiles: runByKey.get(bkey) ?? 0,
+    };
+  });
+
+  const s = summaryAndLatestRes.rows[0];
 
   return {
     window,
     granularity,
-    totalDays: Number(m?.cnt ?? 0),
-    dateRange: [m?.min_d ?? null, m?.max_d ?? null],
+    totalDays: Number(s?.cnt ?? 0),
+    dateRange: [s?.min_d ?? null, s?.max_d ?? null],
     latest: {
       vo2Max:
-        l?.vo2_val != null && l?.vo2_dt
-          ? { value: Math.round(Number(l.vo2_val) * 10) / 10, date: l.vo2_dt }
+        s?.vo2_val != null && s?.vo2_dt
+          ? { value: Math.round(Number(s.vo2_val) * 10) / 10, date: s.vo2_dt }
           : null,
       restingHr:
-        l?.rhr_val != null && l?.rhr_dt
-          ? { value: Math.round(Number(l.rhr_val)), date: l.rhr_dt }
+        s?.rhr_val != null && s?.rhr_dt
+          ? { value: Math.round(Number(s.rhr_val)), date: s.rhr_dt }
           : null,
       hrvSdnnMs:
-        l?.hrv_val != null && l?.hrv_dt
-          ? { value: Math.round(Number(l.hrv_val) * 10) / 10, date: l.hrv_dt }
+        s?.hrv_val != null && s?.hrv_dt
+          ? { value: Math.round(Number(s.hrv_val) * 10) / 10, date: s.hrv_dt }
           : null,
       sleepHours:
-        l?.slp_val != null && l?.slp_dt
-          ? { value: Math.round(Number(l.slp_val) * 100) / 100, date: l.slp_dt }
+        s?.slp_val != null && s?.slp_dt
+          ? { value: Math.round(Number(s.slp_val) * 100) / 100, date: s.slp_dt }
           : null,
       hrRecovery1Min:
-        l?.hrr_val != null && l?.hrr_dt
-          ? { value: Math.round(Number(l.hrr_val)), date: l.hrr_dt }
+        s?.hrr_val != null && s?.hrr_dt
+          ? { value: Math.round(Number(s.hrr_val)), date: s.hrr_dt }
           : null,
       steps:
-        l?.stp_val != null && l?.stp_dt
-          ? { value: Math.round(Number(l.stp_val)), date: l.stp_dt }
+        s?.stp_val != null && s?.stp_dt
+          ? { value: Math.round(Number(s.stp_val)), date: s.stp_dt }
           : null,
     },
     recent30d: {
-      vo2Max: r30?.vo2 != null ? Math.round(Number(r30.vo2) * 10) / 10 : null,
-      restingHr: r30?.rhr != null ? Math.round(Number(r30.rhr) * 10) / 10 : null,
-      hrvSdnnMs: r30?.hrv != null ? Math.round(Number(r30.hrv) * 10) / 10 : null,
-      sleepHours: r30?.slp != null ? Math.round(Number(r30.slp) * 100) / 100 : null,
-      hrRecovery1Min: r30?.hrr != null ? Math.round(Number(r30.hrr) * 10) / 10 : null,
-      steps: r30?.stp != null ? Math.round(Number(r30.stp)) : null,
-      activeEnergyKcal: r30?.ae != null ? Math.round(Number(r30.ae)) : null,
+      vo2Max: s?.r30_vo2 != null ? Math.round(Number(s.r30_vo2) * 10) / 10 : null,
+      restingHr: s?.r30_rhr != null ? Math.round(Number(s.r30_rhr) * 10) / 10 : null,
+      hrvSdnnMs: s?.r30_hrv != null ? Math.round(Number(s.r30_hrv) * 10) / 10 : null,
+      sleepHours: s?.r30_slp != null ? Math.round(Number(s.r30_slp) * 100) / 100 : null,
+      hrRecovery1Min: s?.r30_hrr != null ? Math.round(Number(s.r30_hrr) * 10) / 10 : null,
+      steps: s?.r30_stp != null ? Math.round(Number(s.r30_stp)) : null,
+      activeEnergyKcal: s?.r30_ae != null ? Math.round(Number(s.r30_ae)) : null,
     },
     peakVo2Max:
-      pk?.val != null && pk?.dt
-        ? { value: Math.round(Number(pk.val) * 10) / 10, date: pk.dt }
+      s?.pk_vo2 != null && s?.pk_dt
+        ? { value: Math.round(Number(s.pk_vo2) * 10) / 10, date: s.pk_dt }
         : null,
     buckets,
   };

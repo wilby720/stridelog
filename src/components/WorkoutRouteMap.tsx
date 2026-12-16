@@ -53,6 +53,7 @@ export function WorkoutRouteMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<import("leaflet").Map | null>(null);
   const tileRef = useRef<import("leaflet").TileLayer | null>(null);
+  const tileUrlRef = useRef<string | null>(null);
   const [tileStyle, setTileStyle] = useState<TileStyle>("streets");
 
   const points = useMemo(() => decodePolyline(polyline), [polyline]);
@@ -81,6 +82,7 @@ export function WorkoutRouteMap({
         attribution: cfg.attribution,
         maxZoom: 19,
       }).addTo(map);
+      tileUrlRef.current = cfg.url;
 
       // Subtle white halo behind route line for crisp legibility on all basemaps
       L.polyline(points, {
@@ -133,26 +135,31 @@ export function WorkoutRouteMap({
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
+        tileRef.current = null;
+        tileUrlRef.current = null;
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [points, strokeColor]);
 
-  // Swap tile layer without recreating the map
+  // Swap tile layer only when the underlying tile URL actually changes (streets & light share OSM)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    const cfg = TILE_LAYERS[tileStyle];
+    if (tileUrlRef.current === cfg.url) return;
+
     let active = true;
     import("leaflet").then(({ default: L }) => {
       if (!active || !mapRef.current) return;
       if (tileRef.current) {
         map.removeLayer(tileRef.current);
       }
-      const cfg = TILE_LAYERS[tileStyle];
       tileRef.current = L.tileLayer(cfg.url, {
         attribution: cfg.attribution,
         maxZoom: 19,
       }).addTo(map);
+      tileUrlRef.current = cfg.url;
     });
     return () => {
       active = false;

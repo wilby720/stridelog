@@ -12,14 +12,14 @@ import {
   MapPin,
   Pencil,
   Scale,
-  Trash2,
   Trophy,
   Users,
 } from "lucide-react";
 import { requireOwner } from "@/lib/require-owner";
 import { getWorkoutDetail } from "@/lib/queries";
-import { deleteWorkoutAction } from "@/app/actions";
+import { sanitizeHttpUrl } from "@/lib/security";
 import { AppShell } from "@/components/AppShell";
+import { DeleteWorkoutButton } from "@/components/DeleteWorkoutButton";
 import { WorkoutRouteMap } from "@/components/WorkoutRouteMap";
 import {
   ACTIVITY_BADGE_STYLES,
@@ -41,6 +41,7 @@ export default async function WorkoutDetailPage({
   if (!detail) notFound();
 
   const { workout, course, equipment, race, weight, intervals, exercises, companions, route } = detail;
+  const safeExternalUrl = sanitizeHttpUrl(workout.externalUrl);
 
   return (
     <AppShell owner={owner} activePath="/log">
@@ -91,20 +92,7 @@ export default async function WorkoutDetailPage({
               <Pencil className="h-4 w-4" />
               Edit
             </Link>
-            <form
-              action={async () => {
-                "use server";
-                await deleteWorkoutAction(workout.id);
-              }}
-            >
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
-              >
-                <Trash2 className="h-4 w-4" />
-                Delete
-              </button>
-            </form>
+            <DeleteWorkoutButton workoutId={workout.id} />
           </div>
         </div>
 
@@ -243,18 +231,18 @@ export default async function WorkoutDetailPage({
                 </span>
               </div>
             )}
-            {workout.externalUrl && (
+            {safeExternalUrl && (
               <div className="flex items-center justify-between">
                 <span className="text-slate-500 inline-flex items-center gap-2">
                   <ExternalLink className="h-4 w-4" /> Link
                 </span>
                 <a
-                  href={workout.externalUrl}
+                  href={safeExternalUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="text-emerald-700 hover:underline truncate max-w-[240px]"
                 >
-                  {workout.externalUrl}
+                  {safeExternalUrl}
                 </a>
               </div>
             )}

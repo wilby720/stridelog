@@ -1,16 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireOwnerApi } from "@/lib/require-owner";
 import { getAllExportData } from "@/lib/queries";
+import { csvEscape } from "@/lib/csv";
+import { getLocalTodayIso } from "@/lib/dates";
 import { formatDuration, metersToMiles } from "@/lib/units";
-
-function csvEscape(val: unknown): string {
-  if (val == null) return "";
-  const str = String(val);
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
 
 export async function GET(request: Request) {
   const owner = await requireOwnerApi();
@@ -21,7 +14,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const format = searchParams.get("format") || "json";
   const data = await getAllExportData();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalTodayIso();
 
   if (format === "csv") {
     const courseMap = new Map(data.courses.map((c) => [c.id, c.name]));
@@ -71,7 +64,7 @@ export async function GET(request: Request) {
           w.subtype ?? "",
           w.displayDistance ?? "",
           w.displayUnit ?? "",
-          w.distanceM ? metersToMiles(w.distanceM).toFixed(3) : "",
+          w.distanceM != null ? metersToMiles(w.distanceM).toFixed(3) : "",
           formatDuration(w.durationSec),
           w.durationSec ?? "",
           w.avgHr ?? "",

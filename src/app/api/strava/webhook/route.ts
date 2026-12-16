@@ -1,18 +1,12 @@
-import crypto from "node:crypto";
-import { revalidatePath } from "next/cache";
 import { after, NextResponse } from "next/server";
+import { revalidateTrainingViews } from "@/lib/revalidate";
+import { timingSafeMatch } from "@/lib/security";
 import {
   deleteStravaActivityById,
   getStravaConnection,
   syncStravaActivityById,
+  verifyStravaActivityDeleted,
 } from "@/lib/strava";
-
-function timingSafeMatch(a: string, b: string): boolean {
-  const bufA = Buffer.from(a);
-  const bufB = Buffer.from(b);
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
 
 /**
  * Strava Webhook Subscription Validation Handshake (GET)
@@ -65,11 +59,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized athlete" }, { status: 403 });
   }
 
-  // If a webhook subscription ID is recorded, verify it matches
+  // Require an active registered webhook subscription and strict subscription_id match
   if (
-    conn.webhookSubscriptionId &&
-    payload.subscription_id &&
-    String(payload.subscription_id) !== conn.webhookSubscriptionId
+    !conn.webhookSubscriptionId ||
+    payload.subscription_id == null ||
+    !timingSafeMatch(String(payload.subscription_id), conn.webhookSubscriptionId)
   ) {
     return NextResponse.json({ error: "Subscription mismatch" }, { status: 403 });
   }
@@ -84,14 +78,18 @@ export async function POST(request: Request) {
   after(async () => {
     try {
       if (aspect === "delete") {
+        const confirmedDeleted = await verifyStravaActivityDeleted(activityId);
+        if (!confirmedDeleted) {
+          console.warn(
+            `Ignoring unverified Strava webhook delete for activity ${activityId} (still exists on Strava).`
+          );
+          return;
+        }
         await deleteStravaActivityById(activityId);
       } else if (aspect === "create" || aspect === "update") {
         await syncStravaActivityById(activityId);
       }
-      revalidatePath("/");
-      revalidatePath("/calendar");
-      revalidatePath("/log");
-      revalidatePath("/equipment");
+      revalidateTrainingViews();
     } catch (err) {
       console.error(`Strava webhook sync failed for activity ${activityId}:`, err);
     }

@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS equipment (
   size TEXT,
   initial_distance_m DOUBLE PRECISION NOT NULL DEFAULT 0,
   retired BOOLEAN NOT NULL DEFAULT FALSE,
-  strava_gear_id TEXT UNIQUE,
+  strava_gear_id TEXT,
   notes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -167,7 +167,7 @@ CREATE TABLE IF NOT EXISTS strava_connections (
   refresh_token TEXT NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
   scope TEXT,
-  sync_after_date DATE NOT NULL DEFAULT '2026-12-12',
+  sync_after_date DATE NOT NULL DEFAULT CURRENT_DATE,
   last_synced_at TIMESTAMPTZ,
   webhook_subscription_id TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

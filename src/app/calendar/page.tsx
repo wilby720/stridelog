@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { requireOwner } from "@/lib/require-owner";
+import { getLocalYearMonth } from "@/lib/dates";
 import { getCalendarMonth } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
 import {
@@ -36,11 +37,11 @@ export default async function CalendarPage({
 }) {
   const owner = await requireOwner();
   const params = await searchParams;
-  const now = new Date();
-  const year = params.year ? Number(params.year) : now.getFullYear();
-  const month = params.month ? Number(params.month) : now.getMonth() + 1;
-  const safeYear = Number.isFinite(year) && year >= 2000 && year <= 2100 ? year : now.getFullYear();
-  const safeMonth = Number.isFinite(month) && month >= 1 && month <= 12 ? month : now.getMonth() + 1;
+  const { year: curYear, month: curMonth } = getLocalYearMonth();
+  const year = params.year ? Number(params.year) : curYear;
+  const month = params.month ? Number(params.month) : curMonth;
+  const safeYear = Number.isFinite(year) && year >= 2000 && year <= 2100 ? year : curYear;
+  const safeMonth = Number.isFinite(month) && month >= 1 && month <= 12 ? month : curMonth;
 
   const data = await getCalendarMonth(safeYear, safeMonth);
 
@@ -132,7 +133,7 @@ export default async function CalendarPage({
               Prev
             </Link>
             <Link
-              href={`/calendar?year=${now.getFullYear()}&month=${now.getMonth() + 1}`}
+              href={`/calendar?year=${curYear}&month=${curMonth}`}
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
               Today

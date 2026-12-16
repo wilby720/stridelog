@@ -73,7 +73,7 @@ export default async function CoursesAndRacesPage({
                         {formatDuration(r.durationSec)}
                       </td>
                       <td className="py-2.5 px-4 text-right tabular-nums text-slate-500 whitespace-nowrap">
-                        {formatPace("Run", r.distanceM, r.durationSec)}
+                        {formatPace(r.activityType, r.distanceM, r.durationSec)}
                       </td>
                       <td className="py-2.5 px-4 text-right tabular-nums text-slate-600 whitespace-nowrap">
                         {r.fieldPlacement

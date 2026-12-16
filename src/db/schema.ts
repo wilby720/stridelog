@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   uuid,
@@ -237,7 +238,7 @@ export const stravaConnections = pgTable("strava_connections", {
   refreshToken: text("refresh_token").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   scope: text("scope"),
-  syncAfterDate: date("sync_after_date").default("2026-12-12").notNull(),
+  syncAfterDate: date("sync_after_date").default(sql`CURRENT_DATE`).notNull(),
   lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
   webhookSubscriptionId: text("webhook_subscription_id"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

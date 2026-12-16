@@ -168,16 +168,16 @@ export const ACTIVITY_SUBTYPES: Record<string, string[]> = {
 };
 
 export const ACTIVITY_BADGE_STYLES: Record<string, string> = {
-  Run: "bg-emerald-500/15 text-emerald-700 border-emerald-500/30 dark:text-emerald-300",
-  Bike: "bg-sky-500/15 text-sky-700 border-sky-500/30 dark:text-sky-300",
-  Swim: "bg-cyan-500/15 text-cyan-700 border-cyan-500/30 dark:text-cyan-300",
-  Walk: "bg-amber-500/15 text-amber-700 border-amber-500/30 dark:text-amber-300",
-  Weights: "bg-violet-500/15 text-violet-700 border-violet-500/30 dark:text-violet-300",
-  "Stair-Stepper": "bg-orange-500/15 text-orange-700 border-orange-500/30 dark:text-orange-300",
-  Elliptical: "bg-teal-500/15 text-teal-700 border-teal-500/30 dark:text-teal-300",
-  HIIT: "bg-fuchsia-500/15 text-fuchsia-700 border-fuchsia-500/30 dark:text-fuchsia-300",
-  Other: "bg-slate-500/15 text-slate-700 border-slate-500/30 dark:text-slate-300",
-  Health: "bg-rose-500/15 text-rose-700 border-rose-500/30 dark:text-rose-300",
+  Run: "bg-emerald-500/15 text-emerald-700 border-emerald-500/30",
+  Bike: "bg-sky-500/15 text-sky-700 border-sky-500/30",
+  Swim: "bg-cyan-500/15 text-cyan-700 border-cyan-500/30",
+  Walk: "bg-amber-500/15 text-amber-700 border-amber-500/30",
+  Weights: "bg-violet-500/15 text-violet-700 border-violet-500/30",
+  "Stair-Stepper": "bg-orange-500/15 text-orange-700 border-orange-500/30",
+  Elliptical: "bg-teal-500/15 text-teal-700 border-teal-500/30",
+  HIIT: "bg-fuchsia-500/15 text-fuchsia-700 border-fuchsia-500/30",
+  Other: "bg-slate-500/15 text-slate-700 border-slate-500/30",
+  Health: "bg-rose-500/15 text-rose-700 border-rose-500/30",
 };
 
 export const ACTIVITY_COLORS: Record<string, string> = {

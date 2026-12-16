@@ -85,30 +85,12 @@ export default async function ReportsPage({
     </div>
   );
 
+  let content: React.ReactNode;
+
   if (activeTab === "health") {
     const healthData = await getHealthTrendsData(params.window);
-    return (
-      <AppShell owner={owner} activePath="/reports">
-        <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                Reports &amp; Analytics
-              </h1>
-              <p className="text-sm text-slate-500">
-                Explore custom slices of your training archive, fitness trends, and Apple Health recovery signals.
-              </p>
-            </div>
-            {tabSwitcher}
-          </div>
-
-          <HealthTrends data={healthData} />
-        </div>
-      </AppShell>
-    );
-  }
-
-  if (activeTab === "trends") {
+    content = <HealthTrends data={healthData} />;
+  } else if (activeTab === "trends") {
     const parsedYear =
       params.year && Number.isFinite(Number(params.year))
         ? Number(params.year)
@@ -118,43 +100,25 @@ export default async function ReportsPage({
       year: parsedYear,
       window: params.window,
     });
-
-    return (
-      <AppShell owner={owner} activePath="/reports">
-        <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                Reports &amp; Analytics
-              </h1>
-              <p className="text-sm text-slate-500">
-                Explore custom slices of your training archive, fitness trends, and Apple Health recovery signals.
-              </p>
-            </div>
-            {tabSwitcher}
-          </div>
-
-          <TrainingTrends data={trendsData} />
-        </div>
-      </AppShell>
-    );
+    content = <TrainingTrends data={trendsData} />;
+  } else {
+    const [report, options] = await Promise.all([
+      getReportBuilderData({
+        preset: params.preset,
+        from: params.from,
+        to: params.to,
+        activity: params.activity,
+        subtype: params.subtype,
+        courseId: params.courseId,
+        equipmentId: params.equipmentId,
+        personId: params.personId,
+        groupBy: params.groupBy,
+        metric: params.metric,
+      }),
+      getFormOptions(),
+    ]);
+    content = <ReportBuilder report={report} options={options} />;
   }
-
-  const [report, options] = await Promise.all([
-    getReportBuilderData({
-      preset: params.preset,
-      from: params.from,
-      to: params.to,
-      activity: params.activity,
-      subtype: params.subtype,
-      courseId: params.courseId,
-      equipmentId: params.equipmentId,
-      personId: params.personId,
-      groupBy: params.groupBy,
-      metric: params.metric,
-    }),
-    getFormOptions(),
-  ]);
 
   return (
     <AppShell owner={owner} activePath="/reports">
@@ -171,7 +135,7 @@ export default async function ReportsPage({
           {tabSwitcher}
         </div>
 
-        <ReportBuilder report={report} options={options} />
+        {content}
       </div>
     </AppShell>
   );

@@ -50,9 +50,12 @@ export function PersonalHeatmap({ routes }: { routes: HeatmapRouteItem[] }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<import("leaflet").Map | null>(null);
   const tileRef = useRef<import("leaflet").TileLayer | null>(null);
+  const tileUrlRef = useRef<string | null>(null);
+  const canvasRendererRef = useRef<import("leaflet").Canvas | null>(null);
   const layerGroupRef = useRef<import("leaflet").LayerGroup | null>(null);
   const hasInitialFitRef = useRef(false);
 
+  const [mapReady, setMapReady] = useState(false);
   const [activityFilter, setActivityFilter] = useState<string>("All");
   const [yearFilter, setYearFilter] = useState<string>("All");
   const [baseStyle, setBaseStyle] = useState<BaseStyle>("dark");
@@ -177,7 +180,9 @@ export function PersonalHeatmap({ routes }: { routes: HeatmapRouteItem[] }) {
     return { count: filtered.length, miles, gainFt, minDate, maxDate };
   }, [filtered]);
 
-  // Initialize Leaflet map once
+  const heatStroke = baseStyle === "streets" ? "#059669" : "#f97316";
+
+  // Initialize Leaflet map once with a single reusable Canvas renderer
   useEffect(() => {
     if (!containerRef.current) return;
     let cancelled = false;
@@ -186,9 +191,13 @@ export function PersonalHeatmap({ routes }: { routes: HeatmapRouteItem[] }) {
       const L = (await import("leaflet")).default;
       if (cancelled || !containerRef.current) return;
 
+      const initialCenter: [number, number] =
+        routes.length > 0 ? [routes[0].startLat, routes[0].startLng] : [39.8, -98.5];
+      const initialZoom = routes.length > 0 ? 11 : 4;
+
       const map = L.map(containerRef.current, {
-        center: [41.22, -96.15],
-        zoom: 12,
+        center: initialCenter,
+        zoom: initialZoom,
         preferCanvas: true,
       });
 
@@ -197,65 +206,75 @@ export function PersonalHeatmap({ routes }: { routes: HeatmapRouteItem[] }) {
         attribution: cfg.attribution,
         maxZoom: 19,
       }).addTo(map);
+      tileUrlRef.current = cfg.url;
 
+      canvasRendererRef.current = L.canvas({ padding: 0.5, tolerance: 6 });
       layerGroupRef.current = L.layerGroup().addTo(map);
       mapRef.current = map;
+      setMapReady(true);
     }
 
     init();
 
     return () => {
       cancelled = true;
+      setMapReady(false);
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
         tileRef.current = null;
+        tileUrlRef.current = null;
+        canvasRendererRef.current = null;
         layerGroupRef.current = null;
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Update tile layer when baseStyle changes
+  // Swap tile layer only when the underlying tile URL actually changes (dark & streets share OSM tiles)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || !mapReady) return;
+    const cfg = BASE_LAYERS[baseStyle];
+    if (tileUrlRef.current === cfg.url) return;
+
     let active = true;
     import("leaflet").then(({ default: L }) => {
       if (!active || !mapRef.current) return;
       if (tileRef.current) {
         map.removeLayer(tileRef.current);
       }
-      const cfg = BASE_LAYERS[baseStyle];
       tileRef.current = L.tileLayer(cfg.url, {
         attribution: cfg.attribution,
         maxZoom: 19,
       }).addTo(map);
+      tileUrlRef.current = cfg.url;
     });
     return () => {
       active = false;
     };
-  }, [baseStyle]);
+  }, [baseStyle, mapReady]);
 
-  // Redraw polylines on Canvas whenever filtered routes, colorMode, or baseStyle changes
+  // Redraw polylines onto the single shared Canvas renderer when routes or stroke style change
   useEffect(() => {
+    if (!mapReady) return;
     let active = true;
 
     async function draw() {
       const L = (await import("leaflet")).default;
-      // Wait briefly if map is still initializing on first mount
-      let tries = 0;
-      while (!mapRef.current && tries < 20) {
-        await new Promise((res) => setTimeout(res, 50));
-        tries++;
+      if (
+        !active ||
+        !mapRef.current ||
+        !layerGroupRef.current ||
+        !canvasRendererRef.current
+      ) {
+        return;
       }
-      if (!active || !mapRef.current || !layerGroupRef.current) return;
 
       const map = mapRef.current;
       const group = layerGroupRef.current;
+      const canvasRenderer = canvasRendererRef.current;
       group.clearLayers();
-
-      const canvasRenderer = L.canvas({ padding: 0.5, tolerance: 6 });
 
       // Adjust opacity based on density so overlapping tracks glow warmly
       const baseOpacity =
@@ -266,7 +285,6 @@ export function PersonalHeatmap({ routes }: { routes: HeatmapRouteItem[] }) {
             : filtered.length > 20
               ? 0.55
               : 0.85;
-      const heatStroke = baseStyle === "streets" ? "#059669" : "#f97316";
 
       for (const r of filtered) {
         const stroke =
@@ -327,7 +345,7 @@ export function PersonalHeatmap({ routes }: { routes: HeatmapRouteItem[] }) {
     return () => {
       active = false;
     };
-  }, [filtered, colorMode, baseStyle, regions]);
+  }, [mapReady, filtered, colorMode, heatStroke, regions]);
 
   function jumpToBounds(
     regionKey: string,
@@ -372,7 +390,10 @@ export function PersonalHeatmap({ routes }: { routes: HeatmapRouteItem[] }) {
               <button
                 key={act}
                 type="button"
-                onClick={() => setActivityFilter(act)}
+                onClick={() => {
+                  setActivityFilter(act);
+                  setActiveRegion("primary");
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   activityFilter === act
                     ? "bg-slate-900 text-white"
@@ -385,7 +406,10 @@ export function PersonalHeatmap({ routes }: { routes: HeatmapRouteItem[] }) {
 
             <select
               value={yearFilter}
-              onChange={(e) => setYearFilter(e.target.value)}
+              onChange={(e) => {
+                setYearFilter(e.target.value);
+                setActiveRegion("primary");
+              }}
               className="ml-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 tabular-nums focus:border-emerald-500 focus:outline-none"
             >
               <option value="All">All Years</option>

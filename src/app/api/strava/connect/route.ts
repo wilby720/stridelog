@@ -1,23 +1,23 @@
 import crypto from "node:crypto";
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { requireOwnerApi } from "@/lib/require-owner";
 import { getStravaAuthorizeUrl, isStravaConfigured } from "@/lib/strava";
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   const owner = await requireOwnerApi();
   if (!owner) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const url = new URL(request.url);
+  const origin = request.nextUrl.origin;
   if (!isStravaConfigured()) {
     return NextResponse.redirect(
-      new URL("/settings?strava_error=missing_credentials", url.origin)
+      new URL("/settings?strava_error=missing_credentials", origin)
     );
   }
 
   const state = crypto.randomBytes(24).toString("hex");
-  const authUrl = getStravaAuthorizeUrl(url.origin, state);
+  const authUrl = getStravaAuthorizeUrl(origin, state);
 
   const response = NextResponse.redirect(authUrl);
   response.cookies.set("strava_oauth_state", state, {

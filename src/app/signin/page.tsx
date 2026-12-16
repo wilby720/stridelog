@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { ShieldCheck, Lock } from "lucide-react";
 import { signIn } from "@/auth";
 import { getAuthenticatedOwner } from "@/lib/require-owner";
+import { sanitizeCallbackUrl } from "@/lib/security";
 
 export default async function SignInPage({
   searchParams,
@@ -15,7 +16,7 @@ export default async function SignInPage({
 
   const params = await searchParams;
   const error = params.error;
-  const callbackUrl = params.callbackUrl || "/";
+  const callbackUrl = sanitizeCallbackUrl(params.callbackUrl);
   const googleConfigured = Boolean(
     process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET
   );

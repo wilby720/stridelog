@@ -1,4 +1,5 @@
 import { requireOwner } from "@/lib/require-owner";
+import { getLocalTodayIso } from "@/lib/dates";
 import { getEquipmentList } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
 import { EquipmentManager } from "@/components/EquipmentManager";
@@ -24,7 +25,7 @@ export default async function EquipmentPage() {
           </p>
         </div>
 
-        <EquipmentManager items={items} />
+        <EquipmentManager items={items} defaultDate={getLocalTodayIso()} />
       </div>
     </AppShell>
   );

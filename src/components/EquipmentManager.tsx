@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { Plus, Archive, RotateCcw, Footprints, Bike, X } from "lucide-react";
+import { Plus, Archive, RotateCcw, Footprints, Bike, X, Pencil } from "lucide-react";
 import { saveEquipmentAction, toggleEquipmentRetiredAction } from "@/app/actions";
 
 export interface EquipmentRow {
@@ -24,9 +24,18 @@ export interface EquipmentRow {
   lastUsed: string | null;
 }
 
-export function EquipmentManager({ items }: { items: EquipmentRow[] }) {
+export function EquipmentManager({
+  items,
+  defaultDate,
+}: {
+  items: EquipmentRow[];
+  defaultDate: string;
+}) {
   const [tab, setTab] = useState<"active" | "retired">("active");
-  const [showAdd, setShowAdd] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingRetired, setEditingRetired] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const [activityType, setActivityType] = useState("Run");
@@ -34,7 +43,7 @@ export function EquipmentManager({ items }: { items: EquipmentRow[] }) {
   const [make, setMake] = useState("");
   const [model, setModel] = useState("");
   const [serial, setSerial] = useState("");
-  const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().slice(0, 10));
+  const [purchaseDate, setPurchaseDate] = useState(defaultDate);
   const [priceUsd, setPriceUsd] = useState("");
   const [size, setSize] = useState("");
   const [initialMiles, setInitialMiles] = useState("0");
@@ -44,31 +53,74 @@ export function EquipmentManager({ items }: { items: EquipmentRow[] }) {
   const retiredItems = items.filter((i) => i.retired);
   const visible = tab === "active" ? activeItems : retiredItems;
 
-  function handleAdd(e: React.FormEvent) {
+  function resetForm() {
+    setEditingId(null);
+    setEditingRetired(false);
+    setActivityType("Run");
+    setName("");
+    setMake("");
+    setModel("");
+    setSerial("");
+    setPurchaseDate(defaultDate);
+    setPriceUsd("");
+    setSize("");
+    setInitialMiles("0");
+    setNotes("");
+    setError(null);
+  }
+
+  function startEdit(g: EquipmentRow) {
+    setError(null);
+    setEditingId(g.id);
+    setEditingRetired(g.retired);
+    setActivityType(g.activityType);
+    setName(g.name);
+    setMake(g.make ?? "");
+    setModel(g.model ?? "");
+    setSerial(g.serial ?? "");
+    setPurchaseDate(g.purchaseDate ?? "");
+    setPriceUsd(g.priceUsd != null ? g.priceUsd.toFixed(2) : "");
+    setSize(g.size ?? "");
+    setInitialMiles(g.initialMiles > 0 ? String(Number(g.initialMiles.toFixed(1))) : "0");
+    setNotes(g.notes ?? "");
+    setShowForm(true);
+  }
+
+  function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    setError(null);
     startTransition(async () => {
-      await saveEquipmentAction({
-        activityType,
-        name: name || `${make} ${model}`.trim(),
-        make,
-        model,
-        serial,
-        purchaseDate,
-        priceUsd,
-        size,
-        initialMiles,
-        retired: false,
-        notes,
-      });
-      setName("");
-      setMake("");
-      setModel("");
-      setSerial("");
-      setPriceUsd("");
-      setSize("");
-      setInitialMiles("0");
-      setNotes("");
-      setShowAdd(false);
+      try {
+        await saveEquipmentAction({
+          id: editingId ?? undefined,
+          activityType,
+          name: name.trim(),
+          make,
+          model,
+          serial,
+          purchaseDate,
+          priceUsd,
+          size,
+          initialMiles,
+          retired: editingId ? editingRetired : false,
+          notes,
+        });
+        resetForm();
+        setShowForm(false);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to save equipment.");
+      }
+    });
+  }
+
+  function handleToggleRetired(g: EquipmentRow) {
+    setError(null);
+    startTransition(async () => {
+      try {
+        await toggleEquipmentRetiredAction(g.id, !g.retired);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to update equipment status.");
+      }
     });
   }
 
@@ -98,20 +150,43 @@ export function EquipmentManager({ items }: { items: EquipmentRow[] }) {
 
         <button
           type="button"
-          onClick={() => setShowAdd((s) => !s)}
+          onClick={() => {
+            if (showForm) {
+              setShowForm(false);
+              resetForm();
+            } else {
+              resetForm();
+              setShowForm(true);
+            }
+          }}
           className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 transition self-start cursor-pointer"
         >
-          {showAdd ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          {showAdd ? "Close Form" : "Add Gear / Shoe"}
+          {showForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+          {showForm ? "Close Form" : "Add Gear / Shoe"}
         </button>
       </div>
 
-      {showAdd && (
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="text-rose-500 hover:text-rose-800 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {showForm && (
         <form
-          onSubmit={handleAdd}
+          onSubmit={handleSave}
           className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4"
         >
-          <h2 className="text-base font-semibold text-slate-900">New Equipment</h2>
+          <h2 className="text-base font-semibold text-slate-900">
+            {editingId ? "Edit Equipment" : "New Equipment"}
+          </h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-500 mb-1">Activity</label>
@@ -195,19 +270,54 @@ export function EquipmentManager({ items }: { items: EquipmentRow[] }) {
               <input
                 type="number"
                 step="0.1"
+                min="0"
                 value={initialMiles}
                 onChange={(e) => setInitialMiles(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums"
               />
             </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 mb-1">
+                Serial / Pair #
+              </label>
+              <input
+                type="text"
+                value={serial}
+                onChange={(e) => setSerial(e.target.value)}
+                placeholder="Optional"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-500 mb-1">Notes</label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Optional notes on fit, wear, rotation..."
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
           </div>
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
+            {editingId && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetForm();
+                  setShowForm(false);
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+            )}
             <button
               type="submit"
               disabled={isPending}
               className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
             >
-              {isPending ? "Saving..." : "Save Gear"}
+              {isPending ? "Saving..." : editingId ? "Update Gear" : "Save Gear"}
             </button>
           </div>
         </form>
@@ -280,26 +390,32 @@ export function EquipmentManager({ items }: { items: EquipmentRow[] }) {
                   {g.costPerMile != null && <span>${g.costPerMile.toFixed(2)}/mi</span>}
                   {g.lastUsed && <span>Last: {g.lastUsed}</span>}
                 </div>
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() =>
-                    startTransition(async () => {
-                      await toggleEquipmentRetiredAction(g.id, !g.retired);
-                    })
-                  }
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  {g.retired ? (
-                    <>
-                      <RotateCcw className="h-3.5 w-3.5" /> Reactivate
-                    </>
-                  ) : (
-                    <>
-                      <Archive className="h-3.5 w-3.5" /> Retire
-                    </>
-                  )}
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => startEdit(g)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Pencil className="h-3 w-3" /> Edit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => handleToggleRetired(g)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    {g.retired ? (
+                      <>
+                        <RotateCcw className="h-3.5 w-3.5" /> Reactivate
+                      </>
+                    ) : (
+                      <>
+                        <Archive className="h-3.5 w-3.5" /> Retire
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
           );

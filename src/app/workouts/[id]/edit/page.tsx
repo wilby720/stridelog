@@ -3,9 +3,28 @@ import { requireOwner } from "@/lib/require-owner";
 import { getFormOptions, getWorkoutDetail } from "@/lib/queries";
 import { AppShell } from "@/components/AppShell";
 import { WorkoutForm } from "@/components/WorkoutForm";
-import { formatDuration } from "@/lib/units";
+import { formatDuration, metersToUnit, normalizeUnit } from "@/lib/units";
 
 export const dynamic = "force-dynamic";
+
+function resolveInitialDistance(
+  displayDistance: string | null,
+  distanceM: number | null,
+  displayUnit: string | null,
+  activityType: string
+): { distance: string; unit: string } {
+  const unit = normalizeUnit(displayUnit || (activityType === "Swim" ? "yd" : "mi"));
+  if (displayDistance != null) {
+    const n = Number(displayDistance);
+    if (Number.isFinite(n)) return { distance: String(n), unit };
+  }
+  if (distanceM != null && Number.isFinite(distanceM)) {
+    const converted = metersToUnit(distanceM, unit);
+    const rounded = unit === "yd" || unit === "m" ? Math.round(converted) : Number(converted.toFixed(2));
+    return { distance: String(rounded), unit };
+  }
+  return { distance: "", unit };
+}
 
 export default async function EditWorkoutPage({
   params,
@@ -18,6 +37,12 @@ export default async function EditWorkoutPage({
   if (!detail) notFound();
 
   const { workout, race, weight, intervals, exercises, companions } = detail;
+  const workoutDist = resolveInitialDistance(
+    workout.displayDistance,
+    workout.distanceM,
+    workout.displayUnit,
+    workout.activityType
+  );
 
   return (
     <AppShell owner={owner} activePath="/log">
@@ -35,8 +60,8 @@ export default async function EditWorkoutPage({
             workoutDate: workout.workoutDate,
             activityType: workout.activityType,
             subtype: workout.subtype ?? "Default",
-            distance: workout.displayDistance ? String(Number(workout.displayDistance)) : "",
-            unit: workout.displayUnit || "mi",
+            distance: workoutDist.distance,
+            unit: workoutDist.unit,
             duration: workout.durationSec ? formatDuration(workout.durationSec) : "",
             avgHr: workout.avgHr ? String(workout.avgHr) : "",
             maxHr: workout.maxHr ? String(workout.maxHr) : "",
@@ -59,15 +84,25 @@ export default async function EditWorkoutPage({
             genderSize: race?.genderSize ? String(race.genderSize) : "",
             groupPlacement: race?.groupPlacement ? String(race.groupPlacement) : "",
             groupSize: race?.groupSize ? String(race.groupSize) : "",
-            intervals: intervals.map((iv) => ({
-              intervalType: iv.intervalType,
-              distance: iv.displayDistance ? String(Number(iv.displayDistance)) : "",
-              unit: iv.displayUnit || "mi",
-              duration: iv.durationSec ? formatDuration(iv.durationSec) : "",
-              avgHr: iv.avgHr ? String(iv.avgHr) : "",
-              maxHr: iv.maxHr ? String(iv.maxHr) : "",
-              notes: iv.notes ?? "",
-            })),
+            groupMinAge: race?.groupMinAge ? String(race.groupMinAge) : "",
+            groupMaxAge: race?.groupMaxAge ? String(race.groupMaxAge) : "",
+            intervals: intervals.map((iv) => {
+              const ivDist = resolveInitialDistance(
+                iv.displayDistance,
+                iv.distanceM,
+                iv.displayUnit,
+                workout.activityType
+              );
+              return {
+                intervalType: iv.intervalType,
+                distance: ivDist.distance,
+                unit: ivDist.unit,
+                duration: iv.durationSec ? formatDuration(iv.durationSec) : "",
+                avgHr: iv.avgHr ? String(iv.avgHr) : "",
+                maxHr: iv.maxHr ? String(iv.maxHr) : "",
+                notes: iv.notes ?? "",
+              };
+            }),
             exercises: exercises.map((ex) => ({
               name: ex.name,
               sets: ex.sets ? String(ex.sets) : "",

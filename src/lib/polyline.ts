@@ -20,6 +20,8 @@ export function decodePolyline(encoded: string): Array<[number, number]> {
     const dlat = (result & 1) !== 0 ? ~(result >> 1) : result >> 1;
     lat += dlat;
 
+    if (index >= encoded.length) break;
+
     shift = 0;
     result = 0;
     do {

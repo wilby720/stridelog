@@ -10,6 +10,7 @@ import {
 import { db, ensureLocalSchema } from "@/db";
 import { equipment } from "@/db/schema";
 import { requireOwner } from "@/lib/require-owner";
+import { getLocalTodayIso } from "@/lib/dates";
 import { getStravaConnection, isStravaConfigured } from "@/lib/strava";
 import { AppShell } from "@/components/AppShell";
 import { StravaSettingsCard } from "@/components/StravaSettingsCard";
@@ -103,6 +104,7 @@ export default async function SettingsPage({
         <StravaSettingsCard
           configured={isStravaConfigured()}
           webhookTokenConfigured={Boolean(process.env.STRAVA_WEBHOOK_VERIFY_TOKEN?.trim())}
+          defaultDate={getLocalTodayIso()}
           connection={
             stravaConn
               ? {
@@ -178,7 +180,7 @@ export default async function SettingsPage({
           <div className="flex items-center gap-2">
             <CloudUpload className="h-5 w-5 text-sky-600" />
             <h2 className="text-base font-semibold text-slate-900">
-              Publishing to Vercel + Neon PostgreSQL (\$0/mo)
+              Publishing to Vercel + Neon PostgreSQL ($0/mo)
             </h2>
           </div>
           <ol className="list-decimal list-inside space-y-2.5 text-sm text-slate-700">

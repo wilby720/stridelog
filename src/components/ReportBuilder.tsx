@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -33,6 +33,7 @@ import type {
   ReportBuilderResult,
   ReportGroupRow,
 } from "@/lib/reports";
+import { csvEscape } from "@/lib/csv";
 import { ACTIVITY_SUBTYPES, ACTIVITY_TYPES, formatDuration } from "@/lib/units";
 
 interface FilterOptions {
@@ -117,15 +118,6 @@ function formatPaceSeconds(sec: number, isBike: boolean): string {
   return `${mins}:${String(rem).padStart(2, "0")}`;
 }
 
-function csvEscape(val: unknown): string {
-  if (val == null) return "";
-  const str = String(val);
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
 export function ReportBuilder({
   report,
   options,
@@ -142,6 +134,11 @@ export function ReportBuilder({
   const [customTo, setCustomTo] = useState(filters.to ?? "");
   const [sortCol, setSortCol] = useState<SortColumn>("default");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  useEffect(() => {
+    setCustomFrom(filters.from ?? "");
+    setCustomTo(filters.to ?? "");
+  }, [filters.from, filters.to]);
 
   function navigateWith(overrides: Record<string, string | undefined>) {
     const q = new URLSearchParams();
