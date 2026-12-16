@@ -4,6 +4,7 @@ import {
   Bike,
   CalendarRange,
   Clock,
+  FileText,
   Footprints,
   Trophy,
   ArrowRight,
@@ -471,6 +472,18 @@ export default async function DashboardPage({
             </table>
           </div>
         </section>
+
+        {/* Dashboard Footer */}
+        <footer className="pt-2 pb-4 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+          <span>StrideLog · Personal Exercise Archive</span>
+          <Link
+            href="/prd"
+            className="inline-flex items-center gap-1.5 font-medium text-slate-600 hover:text-emerald-700 transition"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            Product Requirements Document (PRD)
+          </Link>
+        </footer>
       </div>
     </AppShell>
   );
