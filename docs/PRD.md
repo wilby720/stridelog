@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Product Name** | StrideLog — Personal Exercise Archive |
-| **Version** | 1.2.0 |
+| **Version** | 1.3.0 |
 | **Document Status** | Baseline / Production Specification |
 | **Target Deployment** | Vercel (Hobby / Free Tier) + Neon Serverless PostgreSQL (Free Tier) |
 | **Default Timezone** | Central Time (`America/Chicago`, configurable via `APP_TIMEZONE`) |
@@ -58,8 +58,8 @@ flowchart TB
 
     subgraph Vercel["Vercel Serverless Hosting (Next.js 15)"]
         MW["Edge Middleware (auth.config.ts)\n(JWT Role Check + Owner-Only Path Gate)"]
-        RSC["Server Components & Pages\n(/, /calendar, /log, /reports,\n/map, /equipment, /courses,\n/people, /settings, /workouts)"]
-        Actions["Server Actions (actions.ts)\n(Zod Validation + Atomic Writes)"]
+        RSC["Server Components & Pages\n(/, /plans, /calendar, /log, /reports,\n/map, /equipment, /courses,\n/people, /settings, /workouts)"]
+        Actions["Server Actions (actions.ts,\nplans/actions.ts)\n(Zod Validation + Atomic Writes)"]
         ExportAPI["Export Route Handlers\n(/api/export, /api/reports/export)"]
         StravaAPIH["Strava Route Handlers\n(/api/strava/connect, /callback,\n/webhook, /cron)"]
         VercelCron["Vercel Daily Cron\n(05:00 UTC Backstop)"]
@@ -97,7 +97,7 @@ flowchart TB
 ```
 
 ### Key Architectural Decisions
-- **Defense-in-Depth RBAC & Edge/Node Auth Split:** Edge middleware (`src/middleware.ts` + `src/auth.config.ts`) verifies JWT role (`owner` | `viewer`) and blocks viewers from owner-only paths (`/settings`, `/workouts/new`, `/workouts/*/edit`, `/api/export`, `/api/reports/export`, `/api/strava/*`) with zero DB calls. Node-side `src/auth.ts` verifies `invited_users` and pins `google_sub` on first sign-in, while request-memoized (`React.cache`) guards (`requireViewer()`, `requireOwner()`, `requireOwnerAction()`) enforce instant DB-backed revocation and strip private fields before rendering.
+- **Defense-in-Depth RBAC & Edge/Node Auth Split:** Edge middleware (`src/middleware.ts` + `src/auth.config.ts`) verifies JWT role (`owner` | `viewer`) and blocks viewers from owner-only paths (`/settings`, `/plans`, `/plans/*`, `/workouts/new`, `/workouts/*/edit`, `/api/export`, `/api/reports/export`, `/api/strava/*`) with zero DB calls. Node-side `src/auth.ts` verifies `invited_users` and pins `google_sub` on first sign-in, while request-memoized (`React.cache`) guards (`requireViewer()`, `requireOwner()`, `requireOwnerAction()`) enforce instant DB-backed revocation and strip private fields before rendering.
 - **Stateless HTTP + Atomic Batches on Neon:** Production queries use `@neondatabase/serverless` over HTTP with `runAtomicBatch()` wrapping multi-table mutations in a single PostgreSQL `BEGIN…COMMIT` batch request. This avoids persistent WebSocket/TCP pools that prevent Neon Free Tier from scaling to zero while still guaranteeing full transactional atomicity.
 - **Timezone Consistency:** All server-side date boundaries ("today", YTD cutoffs, rolling 7d/30d windows, Mon–Sun calendar weeks, and default form dates) resolve through `src/lib/dates.ts` using `APP_TIMEZONE` (`America/Chicago`), eliminating UTC midnight drift for evening workouts.
 
@@ -110,7 +110,7 @@ flowchart TB
 | :--- | :--- | :--- |
 | **AUTH-1** | Owner + invited viewer Google OAuth 2.0. | Owner email must match `ALLOWED_GOOGLE_EMAIL` (+ optional `ALLOWED_GOOGLE_SUB`). Invited viewers must match an active/invited row in `invited_users`, with their immutable `google_sub` pinned on first sign-in. |
 | **AUTH-2** | Safe local development bypass. | `DEV_BYPASS_AUTH="true"` is strictly ignored unless `NODE_ENV === "development"` **and** `AUTH_GOOGLE_ID` is unset. Optional `DEV_VIEW_AS="viewer"` previews read-only mode locally. |
-| **AUTH-3** | Role separation & viewer privacy. | Viewers cannot access `/settings`, workout create/edit routes, Server Actions, `/api/export`, `/api/reports/export`, `/api/strava/*`, Body Weight data, or the `/reports?tab=health` Apple Health tab. Revoking a viewer in `/settings` blocks them on their very next request. |
+| **AUTH-3** | Role separation & viewer privacy. | Viewers cannot access `/settings`, `/plans`, workout create/edit routes, Server Actions, `/api/export`, `/api/reports/export`, `/api/strava/*`, Body Weight data, or the `/reports?tab=health` Apple Health tab. Revoking a viewer in `/settings` blocks them on their very next request. |
 | **AUTH-4** | Safe post-login redirects & HTTP hardening. | `callbackUrl` on `/signin` is restricted to same-origin relative paths (`^\/(?!\/)`). `robots.ts` disallows all crawlers; `next.config.ts` enforces `X-Robots-Tag: noindex, nofollow, noarchive`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, HSTS, and CSP. |
 
 ### 4.2 Training Dashboard (`/`)
@@ -183,10 +183,20 @@ Three tabbed analytical modules backed by URL-addressable state:
   - **Gear Auto-Linking:** Matches Strava gear by stored `strava_gear_id`, exact case-insensitive name, or unique active substring match; supports manual `strava_gear_id` override per active item.
   - **Clean Disconnect:** Revokes Strava OAuth token and deletes the registered push webhook subscription before clearing `strava_connections`.
 - **Full Data Export (`/api/export`):**
-  - **Full JSON Backup (`?format=json`):** Exports all 11 user data tables (`courses`, `equipment`, `people`, `workout_people`, `workouts`, `workout_intervals`, `workout_exercises`, `race_results`, `body_weights`, `workout_routes`, `daily_health_metrics`) while excluding `strava_connections` credentials.
+  - **Full JSON Backup (`?format=json`):** Exports all 14 user data tables (`courses`, `equipment`, `people`, `workout_people`, `workouts`, `workout_intervals`, `workout_exercises`, `race_results`, `body_weights`, `workout_routes`, `daily_health_metrics`, `training_plans`, `training_plan_weeks`, `training_plan_items`) while excluding `strava_connections` credentials.
   - **Workouts CSV (`?format=csv`):** RFC-4180 escaped CSV with spreadsheet formula-injection neutralization.
 - **CLI Archive Ingestion (`scripts/`):**
   - `db:migrate` (applies DDL & legacy companions migration), `import:xml` (idempotent RunningAhead XML importer), `verify:xml` (row count & shoe mileage reconciliation), and `reconcile-strava-export.ts` (dry-run / `--apply` historical Strava CSV reconciliation).
+
+### 4.9 Training Plans (`/plans`, `/plans/new`, `/plans/[id]`, Owner-Only)
+Standalone owner-only multi-month (4–26 week / 1–6 month) training plan system with zero overlap on existing screens:
+- **Plan Hub (`/plans`):** Active Plan hero card (current week phase, today's scheduled sessions, live weekly goal progress bars, overall completion %) alongside Draft, Completed, and Archived plans with status management and two-step delete confirmation.
+- **Holistic Athlete Dossier & Gemini Coaching Prompt Builder (`/plans/new`):** Compiles a structured baseline from PostgreSQL (last 6 calendar weeks + 4w/12w/52w activity load, running PRs & peak annual volume, `body_weights` 30d/90d/365d trends, and `daily_health_metrics` VO2 Max, RHR, HRV, Sleep, HRR, and Steps) combined with owner goals/constraints and StrideLog's canonical `schemaVersion: 1` Plan JSON contract into a copyable/downloadable `.md` prompt for external coaching in Gemini.
+- **Validated Plan JSON Import & Export:** Paste or upload `schemaVersion: 1` JSON (auto-strips markdown code fences), validates via Zod with field-level diagnostics and a 1-click "Copy Fix Message for Gemini" helper, previews weekly volume progression in Recharts before committing atomically via `runAtomicBatch()`, and supports exporting any stored plan back to canonical JSON. Also includes a Blank Plan scaffold builder.
+- **Plan Workspace (`/plans/[id]`):**
+  - **Weekly Execution:** Mon–Sun daily activity cards (supporting `Run`, `Bike`, `HIIT`, `Stair-Stepper`, `Walk`, `Weights`, `Elliptical`, `Swim`, `Mobility`, `Rest`, `Other` scoped by `distance`, `duration`, `distance_and_duration`, or `open` target) that automatically roll up into live per-activity **Weekly Goals** progress bars. Supports manual check-off (`planned` | `completed` | `partial` | `skipped`), **1:1 linkage to logged workouts** (suggesting workouts within ±2 days or across the plan window and displaying actual distance/duration/pace/HR inline), and full inline editing/rescheduling across days and weeks.
+  - **Multi-Week Roadmap:** Recharts progression chart (Planned vs. Completed/Actual Timed Hours, Run Miles, and Sessions across all 4–26 weeks) plus a week-by-week summary table.
+  - **Plan Calendar:** Plan-scoped month grid showing daily sessions and completion states with click-to-jump week navigation.
 
 ---
 
@@ -205,6 +215,10 @@ erDiagram
     workouts ||--o| workout_routes : "workout_id (cascade)"
     workouts ||--o{ workout_people : "workout_id (cascade)"
     people ||--o{ workout_people : "person_id (cascade)"
+    training_plans ||--o{ training_plan_weeks : "plan_id (cascade)"
+    training_plans ||--o{ training_plan_items : "plan_id (cascade)"
+    training_plan_weeks ||--o{ training_plan_items : "week_id (cascade)"
+    workouts ||--o{ training_plan_items : "linked_workout_id (set null)"
 
     workouts {
         uuid id PK
@@ -280,6 +294,37 @@ erDiagram
         timestamptz last_seen_at
         timestamptz revoked_at
     }
+    training_plans {
+        uuid id PK
+        text title
+        text goal_summary
+        date start_date
+        date end_date
+        text status
+        text coach_rationale
+        jsonb athlete_context_json
+    }
+    training_plan_weeks {
+        uuid id PK
+        uuid plan_id FK
+        int week_number
+        date week_start_date
+        text phase
+        text focus_note
+    }
+    training_plan_items {
+        uuid id PK
+        uuid plan_id FK
+        uuid week_id FK
+        date scheduled_date
+        text activity_type
+        text title
+        text target_mode
+        double target_distance_m
+        double target_duration_sec
+        text status
+        uuid linked_workout_id FK
+    }
 ```
 
 ---
@@ -292,7 +337,7 @@ erDiagram
 | **Performance** | Dashboard (`/`) loads in 2 database round-trips (1 rollup + 1 parallel batch). Map interactions reuse a single Leaflet Canvas layer and avoid redundant tile refetches. |
 | **Security** | Owner + invited viewer Google OAuth 2.0 (`ALLOWED_GOOGLE_EMAIL`/`ALLOWED_GOOGLE_SUB` + `invited_users` with `google_sub` pinning & instant revocation); Edge + Node RBAC separation; viewer redaction of Body Weight, Apple Health, and CSV/JSON exports; timing-safe webhook/cron/OAuth state checks; verified Strava `404` before webhook deletes; parameterized SQL everywhere; `http(s):` URL sanitization; CSV formula neutralization; strict CSP & HSTS headers. |
 | **Data Integrity** | Multi-table mutations (workout save, people merge, course merge, lap replacement) execute atomically inside PostgreSQL transactions. Calendar dates, UUIDs, and numeric ranges are validated via Zod before reaching Postgres. |
-| **Portability & Recovery** | Full JSON backup covers all 11 training/health/route tables; local development runs identically on embedded PGlite with zero external dependencies. |
+| **Portability & Recovery** | Full JSON backup covers all 14 training/health/route/plan tables; local development runs identically on embedded PGlite with zero external dependencies. |
 | **Browser & Responsive Support** | Responsive desktop sidebar and mobile topbar layout; light-theme-consistent styling immune to OS dark-mode contrast regressions. |
 
 ---
@@ -304,17 +349,18 @@ erDiagram
 - **External API Limits:** Strava API v3 enforces 100 requests per 15 minutes and 1,000 requests per day; sync logic must budget calls conservatively.
 - **Map Tiles:** OpenStreetMap and Esri World Imagery public tile endpoints are suitable for private personal + small-circle viewer volume; commercial tile hosting would be required for broad public traffic.
 
-### Out of Scope (v1.2)
+### Out of Scope (v1.3)
 - Multi-tenant training logs (multiple independent athletes logging workouts) or self-service public signup.
 - Direct Garmin Connect or Apple HealthKit live API sync (Apple Health is currently populated via offline import into `daily_health_metrics`).
-- Training plan builders, social kudos/comments, or native mobile apps.
+- In-app LLM / Gemini API execution (v1.3 uses external Gemini coaching with holistic dossier prompt export and validated JSON import), social kudos/comments, or native mobile apps.
 
 ---
 
 ## 8. Future Roadmap (Phase 4 & Beyond)
 
-1. **Automated Quality Gates:** Add ESLint flat configuration (`eslint.config.mjs`), Vitest unit test suite (units, polyline, dates, CSV, Strava dedupe, report filters), and Next.js `error.tsx` / `loading.tsx` boundaries.
+1. **Automated Quality Gates:** Add ESLint flat configuration (`eslint.config.mjs`), Vitest unit test suite (units, polyline, dates, CSV, Strava dedupe, report filters, plan JSON validation), and Next.js `error.tsx` / `loading.tsx` boundaries.
 2. **At-Rest Token Encryption & Schema Automation:** Encrypt `strava_connections` OAuth tokens with AES-256-GCM at the application layer and unify `schema.ts` + `ddl.ts` under Drizzle Kit migrations.
-3. **Scalable Heatmap Loading:** Serve `/map` polylines from a compressed/paginated endpoint or store simplified heatmap polylines as the archive grows past several thousand GPS tracks.
-4. **Apple Health Upload UI:** Allow uploading Apple Health XML/CSV exports directly from `/settings` rather than running an offline script.
-5. **Module Decomposition:** Split large query/UI modules (`reports.ts`, `queries.ts`, `ReportBuilder.tsx`, `WorkoutForm.tsx`) into smaller domain-focused files as analytics expand.
+3. **In-App Gemini Plan Generation & Mid-Plan Re-Planning:** Optionally wire direct Gemini API calls (`@google/genai`) onto the existing `schemaVersion: 1` plan contract for in-app generation and adaptive re-planning of remaining weeks.
+4. **Scalable Heatmap Loading:** Serve `/map` polylines from a compressed/paginated endpoint or store simplified heatmap polylines as the archive grows past several thousand GPS tracks.
+5. **Apple Health Upload UI:** Allow uploading Apple Health XML/CSV exports directly from `/settings` rather than running an offline script.
+6. **Module Decomposition:** Split large query/UI modules (`reports.ts`, `queries.ts`, `ReportBuilder.tsx`, `WorkoutForm.tsx`) into smaller domain-focused files as analytics expand.

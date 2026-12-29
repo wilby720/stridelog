@@ -12,6 +12,7 @@ import {
   boolean,
   jsonb,
   index,
+  uniqueIndex,
   primaryKey,
 } from "drizzle-orm/pg-core";
 
@@ -261,6 +262,82 @@ export const invitedUsers = pgTable(
   (t) => [index("invited_users_status_idx").on(t.status)]
 );
 
+export const trainingPlans = pgTable(
+  "training_plans",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    title: text("title").notNull(),
+    goalSummary: text("goal_summary"),
+    startDate: date("start_date").notNull(),
+    endDate: date("end_date").notNull(),
+    status: text("status").default("draft").notNull(), // draft | active | completed | archived
+    coachRationale: text("coach_rationale"),
+    athleteContextJson: jsonb("athlete_context_json").$type<Record<string, unknown> | null>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("training_plans_status_idx").on(t.status),
+    index("training_plans_start_date_idx").on(t.startDate),
+  ]
+);
+
+export const trainingPlanWeeks = pgTable(
+  "training_plan_weeks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    planId: uuid("plan_id")
+      .notNull()
+      .references(() => trainingPlans.id, { onDelete: "cascade" }),
+    weekNumber: integer("week_number").notNull(),
+    weekStartDate: date("week_start_date").notNull(),
+    phase: text("phase"),
+    focusNote: text("focus_note"),
+  },
+  (t) => [
+    uniqueIndex("training_plan_weeks_plan_week_uidx").on(t.planId, t.weekNumber),
+    index("training_plan_weeks_plan_idx").on(t.planId, t.weekStartDate),
+  ]
+);
+
+export const trainingPlanItems = pgTable(
+  "training_plan_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    planId: uuid("plan_id")
+      .notNull()
+      .references(() => trainingPlans.id, { onDelete: "cascade" }),
+    weekId: uuid("week_id")
+      .notNull()
+      .references(() => trainingPlanWeeks.id, { onDelete: "cascade" }),
+    scheduledDate: date("scheduled_date").notNull(),
+    sortOrder: integer("sort_order").default(0).notNull(),
+    activityType: text("activity_type").notNull(),
+    subtype: text("subtype"),
+    title: text("title").notNull(),
+    targetMode: text("target_mode").default("open").notNull(), // distance | duration | distance_and_duration | open
+    targetDistanceM: doublePrecision("target_distance_m"),
+    displayDistance: numeric("display_distance", { precision: 10, scale: 3 }),
+    displayUnit: text("display_unit"), // mi | km | yd | m
+    targetDurationSec: doublePrecision("target_duration_sec"),
+    targetIntensity: text("target_intensity"),
+    details: text("details"),
+    status: text("status").default("planned").notNull(), // planned | completed | partial | skipped
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    actualNotes: text("actual_notes"),
+    linkedWorkoutId: uuid("linked_workout_id").references(() => workouts.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("training_plan_items_plan_date_idx").on(t.planId, t.scheduledDate),
+    index("training_plan_items_week_idx").on(t.weekId, t.scheduledDate, t.sortOrder),
+    index("training_plan_items_workout_idx").on(t.linkedWorkoutId),
+  ]
+);
+
 export type Course = typeof courses.$inferSelect;
 export type Equipment = typeof equipment.$inferSelect;
 export type Workout = typeof workouts.$inferSelect;
@@ -274,3 +351,6 @@ export type WorkoutRoute = typeof workoutRoutes.$inferSelect;
 export type DailyHealthMetric = typeof dailyHealthMetrics.$inferSelect;
 export type StravaConnection = typeof stravaConnections.$inferSelect;
 export type InvitedUser = typeof invitedUsers.$inferSelect;
+export type TrainingPlan = typeof trainingPlans.$inferSelect;
+export type TrainingPlanWeek = typeof trainingPlanWeeks.$inferSelect;
+export type TrainingPlanItem = typeof trainingPlanItems.$inferSelect;

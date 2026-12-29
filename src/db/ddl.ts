@@ -187,4 +187,57 @@ CREATE TABLE IF NOT EXISTS invited_users (
 );
 CREATE INDEX IF NOT EXISTS invited_users_status_idx ON invited_users (status);
 CREATE UNIQUE INDEX IF NOT EXISTS invited_users_google_sub_uidx ON invited_users (google_sub) WHERE google_sub IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS training_plans (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  goal_summary TEXT,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  coach_rationale TEXT,
+  athlete_context_json JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS training_plans_status_idx ON training_plans (status);
+CREATE INDEX IF NOT EXISTS training_plans_start_date_idx ON training_plans (start_date);
+
+CREATE TABLE IF NOT EXISTS training_plan_weeks (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  plan_id UUID NOT NULL REFERENCES training_plans(id) ON DELETE CASCADE,
+  week_number INTEGER NOT NULL,
+  week_start_date DATE NOT NULL,
+  phase TEXT,
+  focus_note TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS training_plan_weeks_plan_week_uidx ON training_plan_weeks (plan_id, week_number);
+CREATE INDEX IF NOT EXISTS training_plan_weeks_plan_idx ON training_plan_weeks (plan_id, week_start_date);
+
+CREATE TABLE IF NOT EXISTS training_plan_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  plan_id UUID NOT NULL REFERENCES training_plans(id) ON DELETE CASCADE,
+  week_id UUID NOT NULL REFERENCES training_plan_weeks(id) ON DELETE CASCADE,
+  scheduled_date DATE NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  activity_type TEXT NOT NULL,
+  subtype TEXT,
+  title TEXT NOT NULL,
+  target_mode TEXT NOT NULL DEFAULT 'open',
+  target_distance_m DOUBLE PRECISION,
+  display_distance NUMERIC(10, 3),
+  display_unit TEXT,
+  target_duration_sec DOUBLE PRECISION,
+  target_intensity TEXT,
+  details TEXT,
+  status TEXT NOT NULL DEFAULT 'planned',
+  completed_at TIMESTAMPTZ,
+  actual_notes TEXT,
+  linked_workout_id UUID REFERENCES workouts(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS training_plan_items_plan_date_idx ON training_plan_items (plan_id, scheduled_date);
+CREATE INDEX IF NOT EXISTS training_plan_items_week_idx ON training_plan_items (week_id, scheduled_date, sort_order);
+CREATE INDEX IF NOT EXISTS training_plan_items_workout_idx ON training_plan_items (linked_workout_id);
 `;

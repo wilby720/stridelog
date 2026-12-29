@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   CalendarDays,
+  ClipboardList,
   Eye,
   Footprints,
   ListFilter,
@@ -20,6 +21,7 @@ import type { AuthenticatedOwner } from "@/lib/require-owner";
 
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: Activity, ownerOnly: false },
+  { href: "/plans", label: "Training Plans", icon: ClipboardList, ownerOnly: true },
   { href: "/calendar", label: "Calendar", icon: CalendarDays, ownerOnly: false },
   { href: "/log", label: "Training Log", icon: ListFilter, ownerOnly: false },
   { href: "/reports", label: "Reports", icon: BarChart3, ownerOnly: false },

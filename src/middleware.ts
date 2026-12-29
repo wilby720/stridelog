@@ -15,6 +15,9 @@ function isOwnerOnlyPath(pathname: string): boolean {
   return (
     pathname === "/settings" ||
     pathname.startsWith("/settings/") ||
+    pathname === "/plans" ||
+    pathname.startsWith("/plans/") ||
+    pathname.startsWith("/api/plans/") ||
     pathname === "/workouts/new" ||
     /^\/workouts\/[^/]+\/edit(?:\/|$)/.test(pathname) ||
     pathname === "/api/export" ||

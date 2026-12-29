@@ -6,7 +6,7 @@ export const dynamic = "force-static";
 
 export const metadata: Metadata = {
   title: "Product Requirements Document — StrideLog",
-  description: "Product Requirements Document and System Architecture for StrideLog v1.2.0.",
+  description: "Product Requirements Document and System Architecture for StrideLog v1.3.0.",
   robots: { index: false, follow: false },
 };
 
@@ -26,8 +26,8 @@ const ARCHITECTURE_MERMAID = `flowchart TB
 
     subgraph Vercel["Vercel Serverless Hosting (Next.js 15)"]
         MW["Edge Middleware (auth.config.ts)\\n(JWT Role Check + Owner-Only Path Gate)"]
-        RSC["Server Components & Pages\\n(/, /calendar, /log, /reports,\\n/map, /equipment, /courses,\\n/people, /settings, /workouts)"]
-        Actions["Server Actions (actions.ts)\\n(Zod Validation + Atomic Writes)"]
+        RSC["Server Components & Pages\\n(/, /plans, /calendar, /log, /reports,\\n/map, /equipment, /courses,\\n/people, /settings, /workouts)"]
+        Actions["Server Actions (actions.ts,\\nplans/actions.ts)\\n(Zod Validation + Atomic Writes)"]
         ExportAPI["Export Route Handlers\\n(/api/export, /api/reports/export)"]
         StravaAPIH["Strava Route Handlers\\n(/api/strava/connect, /callback,\\n/webhook, /cron)"]
         VercelCron["Vercel Daily Cron\\n(05:00 UTC Backstop)"]
@@ -73,12 +73,41 @@ const ER_MERMAID = `erDiagram
     workouts ||--o| workout_routes : "workout_id (cascade)"
     workouts ||--o{ workout_people : "workout_id (cascade)"
     people ||--o{ workout_people : "person_id (cascade)"
+    training_plans ||--o{ training_plan_weeks : "plan_id (cascade)"
+    training_plans ||--o{ training_plan_items : "plan_id (cascade)"
+    training_plan_weeks ||--o{ training_plan_items : "week_id (cascade)"
+    workouts ||--o{ training_plan_items : "linked_workout_id (set null)"
     invited_users {
         uuid id PK
         text email UK
         text role
         text google_sub UK
         text status
+    }
+    training_plans {
+        uuid id PK
+        text title
+        date start_date
+        date end_date
+        text status
+    }
+    training_plan_weeks {
+        uuid id PK
+        uuid plan_id FK
+        int week_number
+        date week_start_date
+        text phase
+    }
+    training_plan_items {
+        uuid id PK
+        uuid plan_id FK
+        uuid week_id FK
+        date scheduled_date
+        text activity_type
+        text title
+        text target_mode
+        text status
+        uuid linked_workout_id FK
     }`;
 
 const TOC = [
@@ -114,7 +143,7 @@ export default function PrdPage() {
                 StrideLog PRD
               </span>
               <span className="rounded-md bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 tabular-nums">
-                v1.2.0
+                v1.3.0
               </span>
             </div>
           </div>
@@ -156,7 +185,7 @@ export default function PrdPage() {
                 Product &amp; Version
               </div>
               <div className="font-semibold text-slate-800 mt-0.5">
-                StrideLog v1.2.0 (Production Baseline)
+                StrideLog v1.3.0 (Production Baseline)
               </div>
             </div>
             <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
@@ -358,7 +387,7 @@ export default function PrdPage() {
 
               <rect x="36" y="244" width="196" height="54" rx="8" fill="#1e293b" stroke="#475569" strokeWidth="1.2" />
               <text x="134" y="266" textAnchor="middle" fontSize="11" fontWeight="700" fill="#ffffff">Server Components &amp; Pages</text>
-              <text x="134" y="283" textAnchor="middle" fontSize="9.5" fill="#94a3b8">/, /calendar, /log, /reports, /map, ...</text>
+              <text x="134" y="283" textAnchor="middle" fontSize="9.5" fill="#94a3b8">/, /plans, /calendar, /log, /reports, ...</text>
 
               <rect x="248" y="244" width="196" height="54" rx="8" fill="#1e293b" stroke="#475569" strokeWidth="1.2" />
               <text x="346" y="266" textAnchor="middle" fontSize="11" fontWeight="700" fill="#ffffff">Server Actions (actions.ts)</text>
@@ -510,7 +539,8 @@ export default function PrdPage() {
                     <td className="py-2.5 px-3 font-mono font-semibold">AUTH-3</td>
                     <td className="py-2.5 px-3 font-medium">Role separation &amp; privacy</td>
                     <td className="py-2.5 px-3">
-                      Viewers are blocked from <code className="font-mono">/settings</code>, workout
+                      Viewers are blocked from <code className="font-mono">/settings</code>,{" "}
+                      <code className="font-mono">/plans</code>, workout
                       create/edit, Server Actions, CSV/JSON exports, Body Weight, and the Apple Health
                       tab; revoking a viewer takes effect immediately.
                     </td>
@@ -577,7 +607,16 @@ export default function PrdPage() {
                   "Gear & Shoes (/equipment), Race History & Courses (/courses), and People (/people) with owner inline edit, atomic merge, and delete confirmation (read-only for viewers).",
                   "Shared Access in /settings: invite Google emails as read-only viewers, copy sign-in link, and instantly revoke/restore access.",
                   "Strava OAuth, real-time webhooks with 404 delete verification, 05:00 UTC daily cron backstop, manual-edit preservation, and clean token/webhook revoke on disconnect.",
-                  "Owner-only 11-table JSON backup (excluding OAuth tokens) and RFC-4180 formula-safe CSV export.",
+                  "Owner-only 14-table JSON backup (including training plans, excluding OAuth tokens) and RFC-4180 formula-safe CSV export.",
+                ],
+              },
+              {
+                title: "4.8 Training Plans (/plans, Owner-Only)",
+                items: [
+                  "Standalone 1–6 month (4–26 week) training plan workspace with zero overlap on existing screens.",
+                  "Holistic Athlete Dossier & Gemini Coaching Prompt Builder pulling recent 6-week/4w/12w/52w load, PRs, body weight trends, and Apple Health readiness paired with the schemaVersion 1 Plan JSON contract.",
+                  "Zod-validated Plan JSON import (auto-strips markdown fences, field-level errors + Copy Fix Prompt, Recharts volume preview), JSON export, and Blank Plan builder.",
+                  "Daily activities (Run, Bike, HIIT, Stair-Stepper, Walk, Weights, etc. scoped by distance/duration/both/open) rolling up live into Weekly Goals, with manual check-off, 1:1 logged workout linkage, Roadmap chart, and Plan Calendar.",
                 ],
               },
             ].map((mod) => (
@@ -600,12 +639,12 @@ export default function PrdPage() {
         <section id="data-model" className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm space-y-5 scroll-mt-20">
           <div className="flex items-center gap-2">
             <Database className="h-5 w-5 text-emerald-600" />
-            <h2 className="text-xl font-bold text-slate-900">5. Data Model (13 PostgreSQL Tables)</h2>
+            <h2 className="text-xl font-bold text-slate-900">5. Data Model (16 PostgreSQL Tables)</h2>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 overflow-x-auto">
             <svg
-              viewBox="0 0 920 340"
+              viewBox="0 0 920 420"
               className="w-full min-w-[700px] h-auto"
               role="img"
               aria-label="StrideLog PostgreSQL Entity-Relationship Diagram"
@@ -677,6 +716,22 @@ export default function PrdPage() {
               <line x1="210" y1="179" x2="290" y2="165" stroke="#0284c7" strokeWidth="1.4" />
               <line x1="210" y1="284" x2="290" y2="284" stroke="#8b5cf6" strokeWidth="1.4" />
               <line x1="405" y1="238" x2="405" y2="256" stroke="#8b5cf6" strokeWidth="1.4" />
+
+              {/* Training Plans Subsystem */}
+              <rect x="20" y="346" width="230" height="58" rx="8" fill="#ecfdf5" stroke="#10b981" strokeWidth="1.3" />
+              <text x="135" y="368" textAnchor="middle" fontSize="11" fontWeight="700" fill="#065f46">training_plans</text>
+              <text x="135" y="386" textAnchor="middle" fontSize="9.2" fill="#047857">id · title · start/end · status · rationale</text>
+
+              <rect x="290" y="346" width="230" height="58" rx="8" fill="#ecfdf5" stroke="#10b981" strokeWidth="1.3" />
+              <text x="405" y="368" textAnchor="middle" fontSize="11" fontWeight="700" fill="#065f46">training_plan_weeks (1:N)</text>
+              <text x="405" y="386" textAnchor="middle" fontSize="9.2" fill="#047857">plan_id · week_number · phase · focus</text>
+
+              <rect x="596" y="346" width="304" height="58" rx="8" fill="#ecfdf5" stroke="#10b981" strokeWidth="1.3" />
+              <text x="748" y="368" textAnchor="middle" fontSize="11" fontWeight="700" fill="#065f46">training_plan_items (1:N)</text>
+              <text x="748" y="386" textAnchor="middle" fontSize="9.2" fill="#047857">date · activity · target · status · linked_workout_id</text>
+
+              <line x1="250" y1="375" x2="290" y2="375" stroke="#10b981" strokeWidth="1.4" />
+              <line x1="520" y1="375" x2="596" y2="375" stroke="#10b981" strokeWidth="1.4" />
             </svg>
           </div>
 
@@ -739,7 +794,7 @@ export default function PrdPage() {
                 <tr>
                   <td className="py-2.5 px-3 font-semibold whitespace-nowrap">Portability</td>
                   <td className="py-2.5 px-3">
-                    11-table JSON backup (including GPS routes) and zero-dependency local PGlite
+                    14-table JSON backup (including GPS routes and training plans) and zero-dependency local PGlite
                     development parity.
                   </td>
                 </tr>
@@ -763,11 +818,11 @@ export default function PrdPage() {
               </ul>
             </div>
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-2">
-              <h3 className="text-sm font-semibold text-slate-900">Out of Scope (v1.2)</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Out of Scope (v1.3)</h3>
               <ul className="list-disc list-inside space-y-1 text-xs text-slate-600">
                 <li>Multi-tenant training logs, self-service public signup, or social feeds.</li>
                 <li>Live Garmin Connect or HealthKit API sync (Apple Health is offline-imported).</li>
-                <li>Training plan builders or native iOS/Android mobile apps.</li>
+                <li>In-app LLM execution (v1.3 exports dossier prompts for external Gemini coaching and imports validated JSON) or native mobile apps.</li>
               </ul>
             </div>
           </div>
@@ -790,6 +845,11 @@ export default function PrdPage() {
               tokens with AES-256-GCM and unify schema + DDL under Drizzle Kit migrations.
             </li>
             <li>
+              <strong>In-App Gemini Coaching &amp; Re-Planning:</strong> Optionally wire direct
+              Gemini API calls onto the existing <code className="font-mono text-xs bg-slate-100 px-1 rounded">schemaVersion: 1</code>{" "}
+              contract for in-app generation and adaptive re-planning of remaining weeks.
+            </li>
+            <li>
               <strong>Scalable Heatmap Delivery:</strong> Serve compressed/simplified GPS tracks as
               the archive grows beyond several thousand routes.
             </li>
@@ -805,7 +865,7 @@ export default function PrdPage() {
         </section>
 
         <footer className="pt-2 pb-6 flex items-center justify-between text-xs text-slate-400">
-          <span>StrideLog v1.2.0 · Static Product Requirements Document</span>
+          <span>StrideLog v1.3.0 · Static Product Requirements Document</span>
           <Link href="/" className="font-medium text-emerald-700 hover:underline">
             Return to Dashboard →
           </Link>

@@ -8,6 +8,9 @@ import {
   invitedUsers,
   people,
   raceResults,
+  trainingPlanItems,
+  trainingPlans,
+  trainingPlanWeeks,
   workoutExercises,
   workoutIntervals,
   workoutPeople,
@@ -1271,6 +1274,9 @@ export async function getAllExportData() {
     allWeights,
     allRoutes,
     allHealthMetrics,
+    allTrainingPlans,
+    allTrainingPlanWeeks,
+    allTrainingPlanItems,
   ] = await Promise.all([
     db.select().from(courses),
     db.select().from(equipment),
@@ -1283,6 +1289,9 @@ export async function getAllExportData() {
     db.select().from(bodyWeights).orderBy(desc(bodyWeights.measuredDate)),
     db.select().from(workoutRoutes),
     db.select().from(dailyHealthMetrics).orderBy(desc(dailyHealthMetrics.metricDate)),
+    db.select().from(trainingPlans).orderBy(desc(trainingPlans.startDate)),
+    db.select().from(trainingPlanWeeks).orderBy(asc(trainingPlanWeeks.weekNumber)),
+    db.select().from(trainingPlanItems).orderBy(asc(trainingPlanItems.scheduledDate), asc(trainingPlanItems.sortOrder)),
   ]);
 
   return {
@@ -1300,6 +1309,9 @@ export async function getAllExportData() {
       bodyWeights: allWeights.length,
       workoutRoutes: allRoutes.length,
       dailyHealthMetrics: allHealthMetrics.length,
+      trainingPlans: allTrainingPlans.length,
+      trainingPlanWeeks: allTrainingPlanWeeks.length,
+      trainingPlanItems: allTrainingPlanItems.length,
     },
     courses: allCourses,
     equipment: allEquipment,
@@ -1312,5 +1324,8 @@ export async function getAllExportData() {
     bodyWeights: allWeights,
     workoutRoutes: allRoutes,
     dailyHealthMetrics: allHealthMetrics,
+    trainingPlans: allTrainingPlans,
+    trainingPlanWeeks: allTrainingPlanWeeks,
+    trainingPlanItems: allTrainingPlanItems,
   };
 }

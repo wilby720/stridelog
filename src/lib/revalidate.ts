@@ -17,8 +17,17 @@ export function revalidateTrainingViews(workoutId?: string) {
   for (const p of TRAINING_PATHS) {
     revalidatePath(p);
   }
+  revalidatePath("/plans");
   if (workoutId) {
     revalidatePath(`/workouts/${workoutId}`);
     revalidatePath(`/workouts/${workoutId}/edit`);
+  }
+}
+
+export function revalidatePlanViews(planId?: string) {
+  revalidatePath("/plans");
+  revalidatePath("/plans/new");
+  if (planId) {
+    revalidatePath(`/plans/${planId}`);
   }
 }
